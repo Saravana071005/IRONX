@@ -1,0 +1,31 @@
+{
+  "version": "1.0",
+  "name": "IRONX",
+  "description": "IRONX — Elite Strength, Conditioning & Health Intelligence",
+  "url": "https://ironx-frontend.onrender.com",
+  "capabilities": [
+    "workout-tracking",
+    "exercise-library",
+    "adaptive-nutrition",
+    "body-stats",
+    "step-and-cardio-tracking",
+    "apple-health-sync"
+  ],
+  "agent_instructions": {
+    "summary": "IRONX is an apex athletic dark PWA for tracking workouts, customizable routine rotations, daily health logs, adaptive nutrition targets, and Apple Health cardio sessions.",
+    "supported_interactions": [
+      "Browse exercises and muscle group targets",
+      "Log workout sets, reps, weight, RPE and rest timers",
+      "Sync daily steps and cardio walking sessions",
+      "Monitor daily macros, target weight, and body recomposition"
+    ]
+  },
+  "endpoints": {
+    "api_base": "/api",
+    "health": "/api/health",
+    "auth": "/api/auth/google",
+    "profile": "/api/profile",
+    "nutrition": "/api/nutrition/day",
+    "cardio": "/api/nutrition/cardio"
+  }
+}

@@ -1,10 +1,40 @@
-import { EXDB } from './exercises-data.js'
+import { CORE_EXDB } from './exercises-core.js'
 import { t } from './i18n.js'
 
-export { EXDB }
+export const EXDB = [...CORE_EXDB]
 export const EXIDX = {}
-EXDB.forEach(e => { EXIDX[e.id] = e })
+EXDB.forEach(e => {
+  if (!e.st) e.st = []
+  EXIDX[e.id] = e
+})
 export const BODYPARTS = [...new Set(EXDB.map(e => e.bp))].sort()
+
+// Dynamic lazy-loader for complete instructions and metadata on demand
+let fullLoaded = false
+let fullPromise = null
+export async function loadFullExercises() {
+  if (fullLoaded) return EXDB
+  if (!fullPromise) {
+    fullPromise = import('./exercises-data.js').then(mod => {
+      const fullList = mod.EXDB || []
+      fullList.forEach(full => {
+        const existing = EXIDX[full.id]
+        if (existing) {
+          Object.assign(existing, full)
+        } else {
+          EXIDX[full.id] = full
+          EXDB.push(full)
+        }
+      })
+      fullLoaded = true
+      return EXDB
+    }).catch(err => {
+      console.warn('Failed to lazy load full exercise database:', err)
+      return EXDB
+    })
+  }
+  return fullPromise
+}
 
 // Equipment options present in a given list of exercises, most common first (issue #6).
 // Deriving them from the *already filtered* list keeps the chip row short and means

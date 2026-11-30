@@ -57,7 +57,7 @@ export default function Login() {
           {t('This demo runs entirely in your browser on example data — nothing is sent anywhere. Cloud sync and personal fitness profiles come with the IRONX server.')}
         </div>
         <div className="dim small" style={{ marginTop: 22, lineHeight: 1.6 }}>
-          <a href={REPO} target="_blank" rel="noopener">{t('Self-host it in a minute →')}</a>
+          <a href={REPO} target="_blank" rel="noopener noreferrer" aria-label={t('Self-host it in a minute')}>{t('Self-host it in a minute →')}</a>
         </div>
       </div>
     )
@@ -72,6 +72,7 @@ export default function Login() {
       <button
         type="button"
         className="btn"
+        aria-label={t('Continue with Google')}
         onClick={() => startGoogleLogin('/home', 'login')}
         style={{
           display: 'flex',
@@ -79,6 +80,7 @@ export default function Login() {
           justifyContent: 'center',
           fontSize: 16,
           padding: '13px 20px',
+          minHeight: 48,
           borderRadius: 12,
           fontWeight: 600,
           background: '#ffffff',
@@ -97,7 +99,13 @@ export default function Login() {
       <div style={{ height: 12 }} />
 
       {/* Secondary: Continue as Guest */}
-      <Button variant="ghost" className="dim" onClick={() => setGuest(true)} style={{ width: '100%', fontSize: 15 }}>
+      <Button
+        variant="ghost"
+        className="dim"
+        aria-label={t('Continue as Guest')}
+        onClick={() => setGuest(true)}
+        style={{ width: '100%', fontSize: 15, minHeight: 44 }}
+      >
         {t('Continue as Guest')}
       </Button>
 

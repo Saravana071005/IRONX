@@ -15,7 +15,7 @@ import {
   saveUserTemplate,
   deleteUserTemplate
 } from '../lib/customPlanner.js'
-import { allExercises, BODYPARTS, exOr } from '../lib/exercises.js'
+import { allExercises, BODYPARTS, exOr, loadFullExercises } from '../lib/exercises.js'
 import { uid } from '../lib/format.js'
 
 export default function ExerciseLibrary() {
@@ -26,6 +26,11 @@ export default function ExerciseLibrary() {
 
   // Top-level View Tab: 'templates' | 'library'
   const [activeTab, setActiveTab] = useState('templates')
+
+  // Lazy-load detailed exercise instructions when accessing library
+  useEffect(() => {
+    loadFullExercises()
+  }, [])
 
   // --- Templates State ---
   const userTemplates = useMemo(() => getUserTemplates(S), [S.workoutTemplates])

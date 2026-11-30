@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap');
-
 /* Bodoni Moda local font fallbacks for zero-layout-shift and offline reliability */
 @font-face {
   font-family: 'Bodoni Moda';
@@ -59,14 +57,14 @@
   /* Typography Tokens */
   --primary:        #F5F5F5;
   --secondary:      #A1A1AA;
-  --tertiary:       #71717A;
+  --tertiary:       #9CA3AF;
   --subtle-accent:  #A1A1AA;
   --brand-gold:     #F5F5F5;
   --label:          #F5F5F5;
   --label-2:        #A1A1AA;
-  --label-3:        #71717A;
-  --label-4:        #52525B;
-  --muted-text:     #71717A;
+  --label-3:        #9CA3AF;
+  --label-4:        #71717A;
+  --muted-text:     #9CA3AF;
 
   /* Borders & Dividers */
   --borders:        #303036;
@@ -186,15 +184,15 @@
   --elevated-card:  #FFFFFF;
 
   --primary:        #111111;
-  --secondary:      #444444;
-  --tertiary:       #666666;
-  --subtle-accent:  #666666;
+  --secondary:      #333333;
+  --tertiary:       #555555;
+  --subtle-accent:  #555555;
   --brand-gold:     #111111;
   --label:          #111111;
-  --label-2:        #444444;
-  --label-3:        #666666;
-  --label-4:        #888888;
-  --muted-text:     #666666;
+  --label-2:        #333333;
+  --label-3:        #555555;
+  --label-4:        #777777;
+  --muted-text:     #555555;
 
   --borders:        #D6D6D9;
   --sep:            #D6D6D9;
@@ -299,6 +297,22 @@ body{
   position:relative;
 }
 button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;letter-spacing:inherit}
+
+/* Accessible focus ring for keyboard navigation */
+:focus-visible {
+  outline: 2px solid var(--theme-accent, #10B981);
+  outline-offset: 2px;
+}
+
+/* Reduced motion preference support for accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 /* Global Input & Select Field Visibility System */
 input, select, textarea, .field, .input {
   font: inherit;
@@ -1420,7 +1434,7 @@ body:has(textarea:focus) #tabbar {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  color: #71717A;
+  color: var(--label-3, #9CA3AF);
   font-size: 11px;
   font-weight: 500;
   font-family: var(--font-heading);
@@ -1430,7 +1444,7 @@ body:has(textarea:focus) #tabbar {
   scroll-snap-align: center;
 }
 :root[data-theme="light"] .tabbar-scroll-track .tab-btn {
-  color: #666666;
+  color: #555555;
 }
 .tabbar-scroll-track .tab-btn:hover {
   color: #A1A1AA;

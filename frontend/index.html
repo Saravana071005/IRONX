@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>IRONX</title>
 <meta name="description" content="IRONX — Elite Strength, Conditioning & Health Intelligence">
 <meta name="theme-color" content="#0F1115">
@@ -21,7 +21,9 @@
 <meta name="twitter:image" content="/ironx-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap"></noscript>
 <link rel="manifest" href="manifest.json?v=4">
 <link rel="shortcut icon" href="favicon.ico">
 <link rel="icon" type="image/x-icon" href="favicon.ico">
@@ -37,7 +39,7 @@
 </head>
 <body style="background:#0F1115;margin:0;">
 <div id="root">
-  <div id="loading" style="background:#0F1115;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:rgba(235,235,245,0.32);font-family:'Plus Jakarta Sans',sans-serif;">
+  <div id="loading" style="background:#0F1115;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#A1A1AA;font-family:'Plus Jakarta Sans',sans-serif;">
     <div style="width:28px;height:28px;border:2.5px solid rgba(255,255,255,0.15);border-top-color:#10B981;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
     <span style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;">Loading...</span>
   </div>

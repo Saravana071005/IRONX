@@ -7,7 +7,6 @@ import { ACCENTS } from './lib/format.js'
 import { setLang, useLang, t } from './lib/i18n.js'
 import { setNav } from './lib/nav.js'
 import { useWakeLock } from './lib/wakelock.js'
-import { startFlow } from './sheets.jsx'
 import { applyThemeToDocument } from './lib/themes.js'
 import Icon from './components/Icon.jsx'
 import IronXLogo from './components/IronXLogo.jsx'
@@ -17,8 +16,13 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 import Modals from './components/Modals.jsx'
 import Toast from './components/Toast.jsx'
 import RestTimer from './components/RestTimer.jsx'
-import Login from './views/Login.jsx'
-import Home from './views/Home.jsx'
+
+// On-demand start flow to decouple heavy sheets modal bundle from initial load
+const handleStartFlow = (...args) => import('./sheets.jsx').then(m => m.startFlow(...args))
+
+// Lazy-loaded views and routes for optimal bundle code splitting
+const Login = lazy(() => import('./views/Login.jsx'))
+const Home = lazy(() => import('./views/Home.jsx'))
 
 // Lazy-loaded routes for code-splitting and ultra-fast initial bundle
 const Plan = lazy(() => import('./views/Plan.jsx'))
@@ -165,7 +169,7 @@ function Shell() {
     <>
       <div className="layout-shell">
         <Sidebar
-          onStart={startFlow}
+          onStart={handleStartFlow}
           mobileOpen={mobileDrawerOpen}
           onClose={() => setMobileDrawerOpen(false)}
         />
@@ -236,7 +240,7 @@ function Shell() {
           </div>
         </main>
       </div>
-      <TabBar onStart={startFlow} />
+      <TabBar onStart={handleStartFlow} />
       <RestTimer />
       <ErrorBoundary><Modals /></ErrorBoundary>
       <Toast />

@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useStore } from '../store/useStore.js'
-import { EXDB, BODYPARTS, allExercises, equipmentOf } from '../lib/exercises.js'
+import { EXDB, BODYPARTS, allExercises, equipmentOf, loadFullExercises } from '../lib/exercises.js'
 import { bestWeightFor } from '../lib/history.js'
 import { fmtNum } from '../lib/format.js'
 import { t } from '../lib/i18n.js'
@@ -10,6 +10,9 @@ import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 
 export default function Library() {
+  useEffect(() => {
+    loadFullExercises()
+  }, [])
   const S = useStore(s => s.S)
   const toggleFavorite = useStore(s => s.toggleFavorite)
   const favorites = S.favorites || []

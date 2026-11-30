@@ -837,9 +837,10 @@ export const useStore = create((set, get) => {
 
       // Background remote sync: runs asynchronously without delaying local UI interactivity
       try {
+        const hasStoredAuth = typeof localStorage !== 'undefined' && !!(localStorage.getItem('gym_auth_token') || localStorage.getItem('gym_user'))
         const [configRes, meRes] = await Promise.allSettled([
           api('/api/config', { timeout: 2500 }),
-          api('/api/me', { timeout: 2500 })
+          hasStoredAuth ? api('/api/me', { timeout: 2500 }) : Promise.resolve({ user: null })
         ])
         if (configRes.status === 'fulfilled') set({ config: configRes.value })
         if (meRes.status === 'fulfilled' && meRes.value?.user) {

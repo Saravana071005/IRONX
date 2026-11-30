@@ -5,7 +5,10 @@ import { useUI } from '../store/useUI.js'
 import { effectiveRoutine, effectiveRoutineId, streakWeeks, lastBW, setsDone } from '../lib/history.js'
 import { fmtNum, fmtDate, todayISO, isoOf, weekKey, DAYS } from '../lib/format.js'
 import { t, dateLocale } from '../lib/i18n.js'
-import { bwSheet, goalSheet, dayOverrideSheet, calendarSheet, startFlow, loadStarterPlan, bwDeltaColor, cardioSheet, weightProgressSheet, confirmSheet } from '../sheets.jsx'
+// Dynamic sheet imports to keep Home initial bundle ultra-light
+const confirmSheet = (...args) => import('../sheets.jsx').then(m => m.confirmSheet(...args))
+const cardioSheet = (...args) => import('../sheets.jsx').then(m => m.cardioSheet(...args))
+const weightProgressSheet = (...args) => import('../sheets.jsx').then(m => m.weightProgressSheet(...args))
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { coachAvailable, hasConsent } from '../lib/coach.js'

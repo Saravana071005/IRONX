@@ -586,6 +586,42 @@ const routes = {
       message: 'Backend server is running'
     });
   },
+  'GET /.well-known/ard.json': async (req, res) => {
+    json(res, 200, {
+      version: '1.0',
+      name: 'IRONX',
+      description: 'IRONX — Elite Strength, Conditioning & Health Intelligence',
+      url: 'https://ironx-frontend.onrender.com',
+      capabilities: [
+        'workout-tracking',
+        'exercise-library',
+        'adaptive-nutrition',
+        'body-stats',
+        'step-and-cardio-tracking',
+        'apple-health-sync'
+      ],
+      agent_instructions: {
+        summary: 'IRONX is an apex athletic dark PWA for tracking workouts, customizable routine rotations, daily health logs, adaptive nutrition targets, and Apple Health cardio sessions.',
+        supported_interactions: [
+          'Browse exercises and muscle group targets',
+          'Log workout sets, reps, weight, RPE and rest timers',
+          'Sync daily steps and cardio walking sessions',
+          'Monitor daily macros, target weight, and body recomposition'
+        ]
+      },
+      endpoints: {
+        api_base: '/api',
+        health: '/api/health',
+        auth: '/api/auth/google',
+        profile: '/api/profile',
+        nutrition: '/api/nutrition/day',
+        cardio: '/api/nutrition/cardio'
+      }
+    });
+  },
+  'GET /api/.well-known/ard.json': async (req, res) => {
+    routes['GET /.well-known/ard.json'](req, res);
+  },
   'GET /api/health': async (req, res) => {
     let mongoStatus = { connected: false, configured: false };
     if (process.env.MONGODB_URI) {
@@ -2512,8 +2548,8 @@ export async function handleRequest(req, res) {
     pathname = '/api' + pathname;
   }
 
-  // Health check probes, root informational endpoint, and OAuth routes must never be blocked by or fail from background database sync
-  const isHealthCheck = pathname === '/' || pathname === '/api/health' || pathname === '/api/health/db' || pathname.startsWith('/api/auth/google');
+  // Health check probes, root informational endpoint, OAuth routes, and ARD manifest must never be blocked by or fail from background database sync
+  const isHealthCheck = pathname === '/' || pathname === '/api/health' || pathname === '/api/health/db' || pathname.startsWith('/api/auth/google') || pathname.includes('.well-known');
   if (!isHealthCheck) {
     try {
       const syncTimeout = new Promise(resolve => setTimeout(resolve, 1500));
