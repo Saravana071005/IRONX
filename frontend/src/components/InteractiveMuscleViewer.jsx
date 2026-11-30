@@ -34,6 +34,7 @@ export default function InteractiveMuscleViewer({
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [previewImage, setPreviewImage] = useState(null)
 
   // Gesture tracking refs
   const containerRef = useRef(null)
@@ -280,35 +281,52 @@ export default function InteractiveMuscleViewer({
         lx += 135
       })
 
-      // Convert to blob and download
+      // Convert to blob and download or share safely
       canvas.toBlob(async (blob) => {
-        if (!blob) return
-        const fileName = `ironx_muscle_chart_${workoutDate}.png`
+        if (!blob) {
+          setExporting(false)
+          return
+        }
+        const safeDate = (workoutDate || 'today').replace(/[\s,]+/g, '_')
+        const fileName = `ironx_muscle_chart_${safeDate}.png`
+        const file = new File([blob], fileName, { type: 'image/png' })
 
         // Check Web Share API with files
-        if (navigator.canShare && navigator.canShare({ files: [new File([blob], fileName, { type: 'image/png' })] })) {
+        if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
           try {
             await navigator.share({
               title: `${workoutTitle} Muscle Chart`,
               text: `Check out my muscles trained on IRONX: ${workoutTitle}`,
-              files: [new File([blob], fileName, { type: 'image/png' })]
+              files: [file]
             })
             setExporting(false)
             return
           } catch (e) {
-            // User cancelled or fallback to download
+            // User cancelled or dismissed iOS Share Sheet / Quick Look preview
+            if (e && (e.name === 'AbortError' || e.message?.toLowerCase().includes('cancel') || e.message?.toLowerCase().includes('abort'))) {
+              // Graceful return from iOS preview/share sheet - DO NOT navigate away or trigger rogue downloads
+              setExporting(false)
+              return
+            }
           }
         }
 
-        // Standard browser download
+        // Standard browser fallback: show safe in-app preview for mobile/iOS, or trigger download
         const url = URL.createObjectURL(blob)
+        const isTouchOrMobile = typeof window !== 'undefined' && (('ontouchstart' in window) || navigator.maxTouchPoints > 0)
+        if (isTouchOrMobile) {
+          setPreviewImage(url)
+          setExporting(false)
+          return
+        }
+
         const a = document.createElement('a')
         a.href = url
         a.download = fileName
         document.body.appendChild(a)
         a.click()
         document.body.removeChild(a)
-        URL.revokeObjectURL(url)
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
         setExporting(false)
       }, 'image/png')
     } catch (err) {
@@ -330,7 +348,7 @@ export default function InteractiveMuscleViewer({
           viewBox={viewData.vb}
           role="img"
           aria-label={viewName}
-          style={{ width: '100%', height: 'auto', display: 'block' }}
+          style={{ width: '100%', height: 'auto', display: 'block', touchAction: 'pan-y', pointerEvents: onMuscle ? 'auto' : 'none' }}
         >
           {INERT.map(slug => (viewData.p[slug] || []).map((d, i) => (
             <path key={slug + i} className="bm-sil" d={d} />
@@ -372,7 +390,8 @@ export default function InteractiveMuscleViewer({
         flexDirection: 'column',
         alignItems: 'center',
         overflow: 'hidden',
-        userSelect: 'none'
+        userSelect: 'none',
+        touchAction: 'pan-y'
       }}
     >
       {/* Top Toolbar: View Toggles & Zoom Controls */}
@@ -605,6 +624,100 @@ export default function InteractiveMuscleViewer({
           <span>{exporting ? t('Exporting PNG...') : t('Save Muscle Chart')}</span>
         </button>
       </div>
+
+      {/* In-App Image Preview Modal for Safe Viewing & Mobile Photos Saving */}
+      {previewImage && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10000,
+            background: 'rgba(0, 0, 0, 0.85)',
+            backdropFilter: 'blur(10px)',
+            WebkitBackdropFilter: 'blur(10px)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 480,
+              width: '100%',
+              background: 'var(--surface-1, #121214)',
+              border: '1px solid var(--borders, #303036)',
+              borderRadius: 14,
+              padding: 16,
+              textAlign: 'center',
+              boxShadow: '0 20px 48px rgba(0,0,0,0.8)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h4 style={{ margin: 0, fontSize: 16, color: 'var(--label)' }}>{t('Muscle Chart Export')}</h4>
+              <button
+                type="button"
+                onClick={() => setPreviewImage(null)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--label)',
+                  cursor: 'pointer',
+                  padding: 4,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Icon name="cross" size={18} />
+              </button>
+            </div>
+            <img
+              src={previewImage}
+              alt="Muscle Chart Preview"
+              style={{
+                width: '100%',
+                height: 'auto',
+                borderRadius: 8,
+                border: '1px solid var(--borders, #303036)',
+                marginBottom: 12
+              }}
+            />
+            <p style={{ fontSize: 12, color: 'var(--label-2)', margin: '0 0 14px', lineHeight: 1.4 }}>
+              {t('Press and hold the image to save directly to Photos, or tap Download PNG below.')}
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <a
+                href={previewImage}
+                download={`ironx_muscle_chart_${(workoutDate || 'today').replace(/[\s,]+/g, '_')}.png`}
+                className="btn primary"
+                style={{
+                  flex: 1,
+                  textDecoration: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  fontSize: 13,
+                  padding: '8px 12px'
+                }}
+              >
+                <Icon name="download" size={14} />
+                <span>{t('Download PNG')}</span>
+              </a>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => setPreviewImage(null)}
+                style={{ flex: 1, fontSize: 13, padding: '8px 12px' }}
+              >
+                {t('Close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

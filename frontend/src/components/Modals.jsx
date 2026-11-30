@@ -79,7 +79,7 @@ function Sheet({ sheet }) {
   const close = () => closeSheet(sheet.id)
   if (sheet.kind === 'center') {
     return (
-      <div className="center-modal-wrapper">
+      <div className={`center-modal-wrapper ${sheet.className ? sheet.className + '-wrapper' : ''}`}>
         <div className="mback" onClick={() => { if (!sheet.locked) close() }} />
         <div
           className={`center ${sheet.className || ''}`}

@@ -263,7 +263,7 @@ export default function Home() {
   }, [S?.workouts, S?.cardioLogs, todayStr])
 
   // Workouts and week strip calculation
-  const todayWorkout = (S?.workouts || []).find(w => w && (w.d === todayStr || w.date === todayStr))
+  const todayWorkout = (S?.workouts || []).find(w => w && !w.resetStatus && (w.d === todayStr || w.date === todayStr))
   const wThisWeek = (S?.workouts || []).filter(w => w && w.d && weekKey(w.d) === weekKey(todayStr)).length
   const plannedPerWeek = Object.keys(S?.week || {}).filter(k => S?.week?.[k]).length || 5
 
@@ -1634,7 +1634,7 @@ export default function Home() {
                 {weekActivityDays.slice(0, 4).map((day, idx) => {
                   const isDayToday = day.isToday
                   const sched = day.sched || getTodayScheduledWorkout(S, day.iso)
-                  const hasCompleted = (S?.workouts || []).some(w => w && w.d === day.iso)
+                  const hasCompleted = (S?.workouts || []).some(w => w && !w.resetStatus && w.d === day.iso)
                   const dayNameLabel = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][idx]
 
                   let titleText = t('Not Scheduled')

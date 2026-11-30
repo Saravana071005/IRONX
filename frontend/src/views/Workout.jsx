@@ -11,7 +11,7 @@ import { t } from '../lib/i18n.js'
 import { api, API_BASE } from '../lib/api.js'
 import Media from '../components/Media.jsx'
 import { preloadUpcomingExercises } from '../lib/mediaCache.js'
-import { startFlow, exercisePicker, exConfigSheet, exerciseDetailSheet, topWeightSheet, finishWorkout, workoutCompleteSheet, confirmSheet, cardioSheet } from '../sheets.jsx'
+import { startFlow, exercisePicker, exConfigSheet, exerciseDetailSheet, topWeightSheet, finishWorkout, workoutCompleteSheet, confirmSheet, cardioSheet, FinishSummary } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button, Check, NumberField } from '../components/ui.jsx'
 import { nextPrescription, applyPrescription } from '../lib/progression.js'
@@ -36,6 +36,30 @@ function StartChooser() {
   const todayInfo = getTodayDisplayDate(today)
   const todayScheduled = getTodayScheduledWorkout(S, today)
   const userTemplates = useMemo(() => getUserTemplates(S), [S.workoutTemplates])
+
+  // Restore completed summary if user returns from iPhone preview or if page was refreshed
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('gym_last_completed_workout')
+      if (raw) {
+        const data = JSON.parse(raw)
+        if (data?.w && Date.now() - (data.timestamp || 0) < 15 * 60 * 1000) {
+          const currentSheets = useUI.getState().sheets
+          if (!currentSheets || currentSheets.length === 0) {
+            useUI.getState().openSheet(c => (
+              <FinishSummary
+                w={data.w}
+                prs={data.prs || []}
+                e1prs={data.e1prs || []}
+                progressionData={data.progressionData}
+                close={c}
+              />
+            ), { kind: 'center', locked: true, className: 'finish-summary-modal' })
+          }
+        }
+      }
+    } catch {}
+  }, [])
 
   // Complete exercise dataset excluding pure cardio
   const allEx = useMemo(() => allExercises(S), [S.customEx])

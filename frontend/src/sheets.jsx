@@ -1088,10 +1088,96 @@ function SessionRating({ w }) {
   </div>
 }
 
-function FinishSummary({ w, prs = [], e1prs = [], progressionData, close }) {
+export function FinishSummary({ w, prs = [], e1prs = [], progressionData, close }) {
   const st = useStore(s => s.S)
+  const update = useStore(s => s.update)
   const coachOn = !!useStore(s => s.config)?.coach?.enabled && !!st.coach?.consent?.agreedAt
   const prList = progressionData?.prs || []
+
+  const handleStartAgain = () => {
+    confirmSheet({
+      title: t('Start Workout Again?'),
+      message: t('A new workout session will begin with fresh, incomplete sets. Your previous completed session "{0}" is safely preserved in History with all sets, weights, and Personal Records.', w.name || t('Strength Workout')),
+      confirmText: t('Start New Session'),
+      cancelText: t('Cancel'),
+      onConfirm: () => {
+        let currentUserId = null
+        try {
+          const u = JSON.parse(localStorage.getItem('gym_user'))
+          if (u?.id) currentUserId = u.id
+        } catch {}
+
+        const newSession = {
+          id: uid(),
+          userId: currentUserId || st.user?.id || null,
+          d: todayISO(),
+          start: Date.now(),
+          routineId: w.routineId || null,
+          name: w.name || t('Strength Workout'),
+          bw: w.bw || null,
+          cur: 0,
+          entries: (w.entries || []).map(e => ({
+            id: e.id,
+            exerciseId: e.id,
+            name: e.name || (EXIDX[e.id] || {}).n || e.id,
+            category: e.category || 'other',
+            bodyPart: e.bodyPart || 'other',
+            target: e.target ? { ...e.target } : null,
+            sets: (e.sets || []).map((s, idx) => ({
+              setNumber: idx + 1,
+              w: s.w != null ? Number(s.w) : 0,
+              r: s.r != null ? Number(s.r) : 10,
+              done: false,
+              completed: false,
+              warmup: !!s.warmup
+            }))
+          }))
+        }
+
+        update(s => {
+          s.active = newSession
+        })
+        saveActiveWorkoutLocally(newSession, currentUserId)
+        try {
+          useStore.getState().syncActiveWorkout(newSession)
+        } catch {}
+
+        try {
+          localStorage.removeItem('gym_last_completed_workout')
+        } catch {}
+
+        close()
+        nav('/workout')
+        toast(t('Started fresh session: {0}', newSession.name))
+      }
+    })
+  }
+
+  const handleResetWorkoutStatus = () => {
+    confirmSheet({
+      title: t('Reset Workout Status?'),
+      message: t('This will reset the completed status of "{0}" for today so it appears pending again. Your previous workout history, sets, and Personal Records will remain safely preserved in History.', w.name || t('Strength Workout')),
+      confirmText: t('Reset Status'),
+      cancelText: t('Cancel'),
+      onConfirm: () => {
+        update(s => {
+          const targetW = (s.workouts || []).find(item => item.id === w.id)
+          if (targetW) {
+            targetW.resetStatus = true
+          }
+        })
+
+        try {
+          localStorage.removeItem('gym_last_completed_workout')
+        } catch {}
+
+        close()
+        toast(t('Workout status reset. Previous history safely preserved.'))
+        nav('/home')
+      }
+    })
+  }
+
   return <div className="finish-summary-content" style={{ textAlign: 'center', padding: '8px 0 calc(20px + var(--sab))' }}>
     <div style={{ fontSize: 44, display: 'flex', justifyContent: 'center', color: 'var(--acc)' }}><Icon name="trophy" /></div>
     <h3 style={{ margin: '8px 0' }}>{t('Workout complete!')}</h3>
@@ -1163,8 +1249,47 @@ function FinishSummary({ w, prs = [], e1prs = [], progressionData, close }) {
       workoutDate={w.d ? fmtDate(w.d) : todayISO()}
     />
     {coachOn && <SessionRating w={w} />}
-    <div style={{ height: 14 }} />
-    <Button variant="primary" onClick={() => { close(); nav('/home') }}>{t('Nice!')}</Button>
+    <div style={{ height: 16 }} />
+    <Button
+      variant="primary"
+      onClick={() => {
+        try {
+          localStorage.removeItem('gym_last_completed_workout')
+        } catch {}
+        close()
+        nav('/home')
+      }}
+      style={{ width: '100%', marginBottom: 8 }}
+    >
+      {t('Nice!')}
+    </Button>
+
+    <Button
+      variant="secondary"
+      onClick={handleStartAgain}
+      style={{ width: '100%', marginBottom: 8 }}
+    >
+      <Icon name="refresh" size={14} style={{ marginRight: 6 }} />
+      {t('Start Again')}
+    </Button>
+
+    <div>
+      <button
+        type="button"
+        onClick={handleResetWorkoutStatus}
+        style={{
+          background: 'transparent',
+          border: 'none',
+          color: 'var(--label-2)',
+          fontSize: 12,
+          textDecoration: 'underline',
+          cursor: 'pointer',
+          padding: '8px 12px'
+        }}
+      >
+        {t('Reset Workout Status')}
+      </button>
+    </div>
   </div>
 }
 export function finishWorkout() {
@@ -1331,6 +1456,16 @@ function doFinishWorkout() {
   })
   saveActiveWorkoutLocally(null, currentUserId)
   try { api('/api/workout/active', { method: 'DELETE' }).catch(() => {}) } catch {}
+  try {
+    localStorage.setItem('gym_last_completed_workout', JSON.stringify({
+      workoutId: w.id,
+      timestamp: Date.now(),
+      w,
+      prs,
+      e1prs,
+      progressionData
+    }))
+  } catch {}
   useUI.getState().stopRest()
   beep(snd(), 880, 0.15); beep(snd(), 1100, 0.15, 0.18); beep(snd(), 1320, 0.3, 0.36)
   ui().openSheet(close => <PostWorkoutWeightPrompt w={w} prs={prs} e1prs={e1prs} progressionData={progressionData} close={close} />, { kind: 'center', locked: true })
