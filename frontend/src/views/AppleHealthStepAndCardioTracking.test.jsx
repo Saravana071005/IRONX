@@ -7,8 +7,12 @@ import CardioWalkingTracker from '../components/CardioWalkingTracker.jsx'
 import { useStore, DEF } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { todayISO } from '../lib/format.js'
+import Settings from './Settings.jsx'
 import {
   checkAppleHealthAvailability,
+  checkAppleHealthAuthorizationStatus,
+  getStoredAppleHealthStatus,
+  saveStoredAppleHealthStatus,
   calculateWalkingDistance,
   calculateWalkingCalories,
   startWalkingSession,
@@ -400,5 +404,96 @@ describe('IRONX — Apple Health Step Tracking & Dedicated Cardio Walking Sessio
 
     const deduplicatedLogs = useStore.getState().S.cardioLogs.filter(c => c.id === sessionId)
     expect(deduplicatedLogs.length).toBe(1)
+  })
+
+  it('12. Test F – Revoked permission: checkAppleHealthAuthorizationStatus detects denial and renders Permission Denied', async () => {
+    globalThis.window.Capacitor = {
+      isPluginAvailable: () => true,
+      Plugins: {
+        HealthKitBridge: {
+          isAvailable: async () => ({ available: true }),
+          getAuthorizationStatus: async () => ({ status: 'denied' })
+        }
+      }
+    }
+
+    const authRes = await checkAppleHealthAuthorizationStatus()
+    expect(authRes.status).toBe('denied')
+    expect(authRes.connected).toBe(false)
+
+    const stored = getStoredAppleHealthStatus()
+    expect(stored.permission).toBe('denied')
+    expect(stored.connected).toBe(false)
+
+    // Render DailyStepsCard with permission denied
+    const html = renderToString(
+      <MemoryRouter>
+        <DailyStepsCard
+          date={today}
+          initialStepsData={{ steps: 0, distance_km: 0, active_energy_kcal: 0, source: 'none' }}
+          stepGoal={10000}
+        />
+      </MemoryRouter>
+    )
+
+    expect(html).toContain('Permission Denied')
+    expect(html).toContain('HealthKit permission denied')
+  })
+
+  it('13. Test G – Zero steps display: renders explicit "Waiting for Apple Health data" instead of invented numbers', () => {
+    saveStoredAppleHealthStatus({ connected: true, permission: 'granted' })
+
+    const html = renderToString(
+      <MemoryRouter>
+        <DailyStepsCard
+          date={today}
+          initialStepsData={{ steps: 0, distance_km: 0, active_energy_kcal: 0, source: 'apple_health' }}
+          stepGoal={10000}
+        />
+      </MemoryRouter>
+    )
+
+    expect(html).toContain('Waiting for Apple Health data')
+    expect(html).toContain('Connected ✓')
+    expect(html).not.toContain('NaN')
+  })
+
+  it('14. Test H – Desktop PC renders Desktop (Unavailable) badge and explanation without simulating sensor values', () => {
+    saveStoredAppleHealthStatus({ connected: false, permission: 'notDetermined' })
+
+    const origUa = navigator.userAgent
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      configurable: true
+    })
+
+    const html = renderToString(
+      <MemoryRouter>
+        <DailyStepsCard
+          date={today}
+          initialStepsData={{ steps: 0, distance_km: 0, active_energy_kcal: 0, source: 'none' }}
+          stepGoal={10000}
+        />
+      </MemoryRouter>
+    )
+
+    expect(html).toContain('Desktop (Unavailable)')
+    expect(html).toContain('Apple Health is unavailable on this device.')
+
+    Object.defineProperty(navigator, 'userAgent', { value: origUa, configurable: true })
+  })
+
+  it('15. Test I – Settings view renders Apple Health Integration section and connection status', () => {
+    saveStoredAppleHealthStatus({ connected: true, permission: 'granted' })
+
+    const html = renderToString(
+      <MemoryRouter>
+        <Settings />
+      </MemoryRouter>
+    )
+
+    expect(html).toContain('Apple Health Integration')
+    expect(html).toContain('Apple Health Connection')
+    expect(html).toContain('Connected (Step Count, Distance, Active Energy)')
   })
 })

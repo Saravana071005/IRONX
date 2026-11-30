@@ -189,6 +189,33 @@ export function getStoredAppleHealthStatus() {
 }
 
 /**
+ * Checks current HealthKit authorization status via native bridge.
+ * Accurately detects permission revocation or changes from iOS Settings.
+ */
+export async function checkAppleHealthAuthorizationStatus() {
+  const avail = await checkAppleHealthAvailability()
+  if (!avail.available) {
+    return {
+      status: avail.sensors?.isDesktop ? 'desktop_unsupported' : 'unavailable',
+      connected: false
+    }
+  }
+
+  try {
+    const res = await callNativeHealthKit('getAuthorizationStatus')
+    const status = res?.status || 'notDetermined'
+    const isGranted = status === 'granted'
+    saveStoredAppleHealthStatus({
+      connected: isGranted,
+      permission: status
+    })
+    return { status, connected: isGranted }
+  } catch (e) {
+    return { status: 'unknown', connected: false, error: e.message }
+  }
+}
+
+/**
  * Saves Apple Health connection state to localStorage.
  */
 export function saveStoredAppleHealthStatus(status) {
@@ -452,7 +479,7 @@ export async function queryLiveSessionSteps(session) {
     ok: false,
     steps: Number(session.sessionSteps) || Number(session.steps) || 0,
     syncStatus: 'waiting_sensor',
-    reason: 'Waiting for real step data'
+    reason: 'Waiting for Apple Health data'
   }
 }
 

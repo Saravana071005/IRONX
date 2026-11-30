@@ -6,7 +6,9 @@ import {
   fetchDailyStepSummary,
   getStoredAppleHealthStatus,
   requestAppleHealthPermissions,
-  checkAppleHealthAvailability
+  checkAppleHealthAvailability,
+  checkAppleHealthAuthorizationStatus,
+  detectDeviceSensorCapabilities
 } from '../lib/appleHealth.js'
 
 export default function DailyStepsCard({
@@ -25,10 +27,24 @@ export default function DailyStepsCard({
     synced_at: null
   })
   const [healthStatus, setHealthStatus] = useState(getStoredAppleHealthStatus())
-  const [availInfo, setAvailInfo] = useState({ available: false, platform: 'web' })
+  const [availInfo, setAvailInfo] = useState(() => {
+    const sensors = detectDeviceSensorCapabilities()
+    return {
+      available: sensors.hasHealthKitBridge,
+      platform: sensors.platform,
+      sensors
+    }
+  })
 
   useEffect(() => {
-    checkAppleHealthAvailability().then(info => setAvailInfo(info))
+    checkAppleHealthAvailability().then(info => {
+      setAvailInfo(info)
+      if (info.available) {
+        checkAppleHealthAuthorizationStatus().then(res => {
+          setHealthStatus(getStoredAppleHealthStatus())
+        })
+      }
+    })
   }, [])
 
   // Auto-fetch daily steps on mount and date change
@@ -155,6 +171,24 @@ export default function DailyStepsCard({
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--mint, #2EC4B6)' }} />
               {translate('Connected ✓')}
             </span>
+          ) : healthStatus?.permission === 'denied' ? (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: '#EF4444',
+                background: 'rgba(239, 68, 68, 0.12)',
+                border: '1px solid rgba(239, 68, 68, 0.28)',
+                padding: '3px 8px',
+                borderRadius: 9999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4
+              }}
+              title={translate('Enable in iOS Settings > Health > Data Access & Devices > IRONX')}
+            >
+              {translate('Permission Denied')}
+            </span>
           ) : availInfo.available ? (
             <button
               type="button"
@@ -185,7 +219,11 @@ export default function DailyStepsCard({
                 borderRadius: 9999
               }}
             >
-              {availInfo.platform === 'ios_web' ? translate('Requires iOS App') : translate('Apple Health')}
+              {availInfo.sensors?.isDesktop || availInfo.platform === 'desktop'
+                ? translate('Desktop (Unavailable)')
+                : availInfo.platform === 'ios_web'
+                  ? translate('Requires iOS App')
+                  : translate('Apple Health')}
             </span>
           )}
         </div>
@@ -209,6 +247,18 @@ export default function DailyStepsCard({
           / {stepGoal.toLocaleString()} {translate('steps')}
         </span>
       </div>
+
+      {steps === 0 && (
+        <div style={{ fontSize: 11, color: 'var(--label-2, #A1A1AA)', marginBottom: 12 }}>
+          {healthStatus?.connected || stepsData?.source === 'apple_health'
+            ? translate('Waiting for Apple Health data')
+            : healthStatus?.permission === 'denied'
+              ? translate('HealthKit permission denied. Enable in iOS Settings > Health > Data Access > IRONX.')
+              : availInfo.sensors?.isDesktop || availInfo.platform === 'desktop'
+                ? translate('Apple Health is unavailable on this device.')
+                : translate('Waiting for Apple Health data')}
+        </div>
+      )}
 
       {/* Progress Bar */}
       <div

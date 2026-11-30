@@ -492,7 +492,7 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
                     ? t('Apple Health unavailable on desktop PC')
                     : sensorCaps.platform === 'ios_web'
                       ? t('Requires IRONX iOS app with Apple Health')
-                      : t('Waiting for real step data')}
+                      : t('Waiting for Apple Health data')}
               </div>
             </div>
 
