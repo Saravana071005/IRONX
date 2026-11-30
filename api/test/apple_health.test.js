@@ -131,4 +131,46 @@ test('Apple Health & Dedicated Cardio Walking Backend Test Suite', async (t) => 
     const calculatedCalories = Math.round(met * weightKg * durationHours);
     assert.equal(calculatedCalories, 88);
   });
+
+  await t.test('4. Active to completed persistence: session steps, pauses, and metadata survive without resetting to zero', () => {
+    const today = '2026-11-30';
+    const sessionId = 'walk_active_completed_match_' + Date.now();
+
+    const sessionData = {
+      id: sessionId,
+      user_id: testUserId,
+      date: today,
+      activity_type: 'Walking',
+      duration_min: 1,
+      steps: 100, // Lifter performed 100 steps
+      distance_km: 0.07,
+      calories_burned: 4,
+      notes: 'Terrace walking active to completed test',
+      start_time: new Date(Date.now() - 60000).toISOString(),
+      end_time: new Date().toISOString(),
+      distance_method: 'height_stride_estimate',
+      calorie_method: 'met_formula',
+      source: 'apple_health',
+      sync_status: 'synced',
+      pauses: [{ pause: Date.now() - 30000, resume: Date.now() - 20000 }],
+      created_at: new Date().toISOString()
+    };
+
+    const saved = addCardioLog(sessionData);
+    assert.ok(saved);
+    assert.equal(saved.steps, 100);
+    assert.equal(saved.duration_min, 1);
+    assert.equal(saved.distance_km, 0.07);
+    assert.equal(saved.calories_burned, 4);
+
+    // Verify retrieval from SQLite retains all rich metadata
+    const logs = getCardioLogs(testUserId, today);
+    const matched = logs.find(l => l.id === sessionId);
+    assert.ok(matched, 'Session must exist in cardio logs');
+    assert.equal(matched.steps, 100, 'Session steps must be 100, NOT 0');
+    assert.notEqual(matched.steps, 0, 'Session steps must never unexpectedly reset to 0');
+    assert.equal(matched.distance_method, 'height_stride_estimate');
+    assert.equal(matched.calorie_method, 'met_formula');
+    assert.equal(matched.source, 'apple_health');
+  });
 });

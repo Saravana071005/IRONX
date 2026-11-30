@@ -15,7 +15,9 @@ import {
   saveActiveWalkingSession,
   clearActiveWalkingSession,
   checkAppleHealthAvailability,
-  getStoredAppleHealthStatus
+  getStoredAppleHealthStatus,
+  queryLiveSessionSteps,
+  detectDeviceSensorCapabilities
 } from '../lib/appleHealth.js'
 
 export default function CardioWalkingTracker({ onClose, onSaved }) {
@@ -26,10 +28,16 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
   // Active session object (restored from localStorage if exists)
   const [session, setSession] = useState(() => getActiveWalkingSession())
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
-  const [liveSteps, setLiveSteps] = useState(0)
+  const [liveSteps, setLiveSteps] = useState(() => {
+    const active = getActiveWalkingSession()
+    return Number(active?.sessionSteps) || Number(active?.steps) || 0
+  })
   const [isFinishing, setIsFinishing] = useState(false)
+  const [saveError, setSaveError] = useState(null)
   const [healthStatus, setHealthStatus] = useState(getStoredAppleHealthStatus())
   const [availInfo, setAvailInfo] = useState({ available: false })
+  const [sensorCaps, setSensorCaps] = useState(() => detectDeviceSensorCapabilities())
+  const [stepQueryStatus, setStepQueryStatus] = useState('idle')
   const [completedSummary, setCompletedSummary] = useState(null)
 
   const timerRef = useRef(null)
@@ -54,21 +62,15 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
   }, [])
 
   // Timer loop: computes duration from actual start and pause timestamps
+  // CRITICAL REQUIREMENT: Timer ONLY calculates elapsed time. NEVER generates fake steps!
   useEffect(() => {
     const updateTick = () => {
       if (session && (session.status === 'active' || session.status === 'paused')) {
         const secs = calculateElapsedActiveSeconds(session, Date.now())
         setElapsedSeconds(secs)
-
-        // Stride-based live step/distance preview if running
-        if (session.status === 'active') {
-          // Approximate live cadence: ~110-120 steps/min for terrace walking
-          // Actual authoritative steps are queried from HealthKit discrete samples upon Stop & Save
-          const estimatedSteps = session.sessionSteps > 0
-            ? session.sessionSteps
-            : Math.round(secs * 1.85) // ~111 steps/min preview
-          setLiveSteps(estimatedSteps)
-        }
+        // Maintain strictly real steps from session; NEVER generate artificial cadence
+        const realSteps = Number(session.sessionSteps) || Number(session.steps) || 0
+        setLiveSteps(realSteps)
       } else {
         setElapsedSeconds(0)
         setLiveSteps(0)
@@ -92,6 +94,43 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
     }
   }, [session])
 
+  // Live step polling effect: queries genuine HealthKit samples while session is active
+  useEffect(() => {
+    if (!session || session.status !== 'active') return
+
+    let active = true
+
+    const pollLiveSteps = async () => {
+      try {
+        const res = await queryLiveSessionSteps(session)
+        if (!active) return
+
+        if (res.ok && typeof res.steps === 'number') {
+          setLiveSteps(res.steps)
+          setStepQueryStatus(res.syncStatus || 'synced')
+          // Persist verified steps to active session object if changed
+          if (res.steps !== session.sessionSteps) {
+            const updated = { ...session, sessionSteps: res.steps, steps: res.steps }
+            setSession(updated)
+            saveActiveWalkingSession(updated)
+          }
+        } else {
+          setStepQueryStatus(res.syncStatus || 'waiting_sensor')
+        }
+      } catch (e) {
+        if (active) setStepQueryStatus('sync_error')
+      }
+    }
+
+    pollLiveSteps()
+    const pollInterval = setInterval(pollLiveSteps, 3500)
+
+    return () => {
+      active = false
+      clearInterval(pollInterval)
+    }
+  }, [session?.status, session?.id])
+
   // Start Walking Session
   const handleStart = async () => {
     const newSession = startWalkingSession({
@@ -100,6 +139,7 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
     setSession(newSession)
     setElapsedSeconds(0)
     setLiveSteps(0)
+    setSaveError(null)
     setCompletedSummary(null)
   }
 
@@ -118,13 +158,21 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
   }
 
   // Stop & Save Walking Session
+  // Idempotent and guarantees active session values are preserved upon completion
   const handleStopAndSave = async () => {
     if (!session) return
     setIsFinishing(true)
+    setSaveError(null)
 
     try {
+      const currentSessionSnapshot = {
+        ...session,
+        sessionSteps: Number(liveSteps) || Number(session.sessionSteps) || 0,
+        steps: Number(liveSteps) || Number(session.sessionSteps) || 0
+      }
+
       const finalized = await stopAndFinalizeWalkingSession(
-        session,
+        currentSessionSnapshot,
         { height: userHeight },
         userWeight
       )
@@ -162,6 +210,7 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
         if (onSaved) onSaved(finalized)
       }
     } catch (err) {
+      setSaveError(err.message || 'Failed to persist walking session')
       toast(t('Failed to save walking session: {0}', err.message))
     } finally {
       setIsFinishing(false)
@@ -275,23 +324,39 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
               <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--label)', marginTop: 2 }}>
                 {completedSummary.sessionSteps.toLocaleString()}
               </div>
+              <div style={{ fontSize: 10, color: 'var(--label-2)', marginTop: 2 }}>
+                {completedSummary.sessionSteps > 0
+                  ? t('Attributable to window')
+                  : completedSummary.syncStatus === 'waiting_sync'
+                    ? t('Waiting for Apple Health synchronization')
+                    : sensorCaps.isDesktop
+                      ? t('0 steps (Desktop PC)')
+                      : t('0 steps recorded (phone stationary)')}
+              </div>
             </div>
             <div style={{ background: 'var(--surface-3, #27272A)', borderRadius: 12, padding: '12px' }}>
               <div style={{ fontSize: 11, color: 'var(--label-2)' }}>{t('Duration')}</div>
               <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--label)', marginTop: 2 }}>
                 {completedSummary.durationMinutes} min
               </div>
+              <div style={{ fontSize: 10, color: 'var(--label-2)', marginTop: 2 }}>{t('Active walking time')}</div>
             </div>
             <div style={{ background: 'var(--surface-3, #27272A)', borderRadius: 12, padding: '12px' }}>
               <div style={{ fontSize: 11, color: 'var(--label-2)' }}>{t('Distance')}</div>
               <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--label)', marginTop: 2 }}>
                 {completedSummary.distanceKm.toFixed(2)} km
               </div>
+              <div style={{ fontSize: 10, color: 'var(--label-2)', marginTop: 2 }}>
+                {completedSummary.distanceMethod === 'apple_health' ? t('Measured (Apple Health)') : t('Estimated (stride formula)')}
+              </div>
             </div>
             <div style={{ background: 'var(--surface-3, #27272A)', borderRadius: 12, padding: '12px' }}>
               <div style={{ fontSize: 11, color: 'var(--label-2)' }}>{t('Calories Burned')}</div>
               <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--label)', marginTop: 2 }}>
                 {completedSummary.caloriesBurned} kcal
+              </div>
+              <div style={{ fontSize: 10, color: 'var(--label-2)', marginTop: 2 }}>
+                {completedSummary.calorieMethod === 'apple_health' ? t('Measured (Apple Health)') : t('Estimated (3.5 MET)')}
               </div>
             </div>
           </div>
@@ -420,7 +485,15 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
               <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--label)', marginTop: 2 }}>
                 {liveSteps.toLocaleString()}
               </div>
-              <div style={{ fontSize: 10, color: 'var(--label-2)' }}>{t('Attributable to window')}</div>
+              <div style={{ fontSize: 10, color: 'var(--label-2)' }}>
+                {liveSteps > 0
+                  ? t('Genuine Apple Health steps')
+                  : sensorCaps.isDesktop
+                    ? t('Apple Health unavailable on desktop PC')
+                    : sensorCaps.platform === 'ios_web'
+                      ? t('Requires IRONX iOS app with Apple Health')
+                      : t('Waiting for real step data')}
+              </div>
             </div>
 
             <div>
@@ -446,6 +519,27 @@ export default function CardioWalkingTracker({ onClose, onSaved }) {
               <div style={{ fontSize: 10, color: 'var(--label-2)' }}>3.5 MET ({userWeight} kg)</div>
             </div>
           </div>
+
+          {/* Save Error Alert with local session preservation */}
+          {saveError && (
+            <div
+              style={{
+                background: 'rgba(239, 68, 68, 0.12)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                borderRadius: 12,
+                padding: '10px 14px',
+                marginBottom: 14,
+                fontSize: 12,
+                color: '#EF4444',
+                textAlign: 'left'
+              }}
+            >
+              <div style={{ fontWeight: 700, marginBottom: 2 }}>{t('Save Error: {0}', saveError)}</div>
+              <div style={{ fontSize: 11, color: 'var(--label-2)' }}>
+                {t('Your session data has been preserved locally. You can retry Stop & Save.')}
+              </div>
+            </div>
+          )}
 
           {/* Controls: Pause / Resume + Stop & Save */}
           <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>

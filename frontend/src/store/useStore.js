@@ -589,14 +589,31 @@ export const useStore = create((set, get) => {
     logCardio(entry) {
       const item = {
         id: entry.id || 'cardio_' + uid(),
-        d: entry.d || todayISO(),
-        activity: entry.activity || 'Walking',
+        d: entry.d || entry.date || todayISO(),
+        date: entry.date || entry.d || todayISO(),
+        activity: entry.activity || entry.activity_type || 'Walking',
+        activity_type: entry.activity_type || entry.activity || 'Walking',
         durationHours: Number(entry.durationHours) || 0,
         durationMinutes: Number(entry.durationMinutes) || 0,
         totalDurationMinutes: entry.totalDurationMinutes != null
           ? Number(entry.totalDurationMinutes)
           : ((Number(entry.durationHours) || 0) * 60 + (Number(entry.durationMinutes) || 0)),
-        distanceKm: entry.distanceKm != null ? Number(entry.distanceKm) : 0,
+        duration_min: entry.duration_min != null
+          ? Number(entry.duration_min)
+          : (entry.totalDurationMinutes != null ? Number(entry.totalDurationMinutes) : ((Number(entry.durationHours) || 0) * 60 + (Number(entry.durationMinutes) || 0))),
+        distanceKm: entry.distanceKm != null ? Number(entry.distanceKm) : (entry.distance_km != null ? Number(entry.distance_km) : 0),
+        distance_km: entry.distance_km != null ? Number(entry.distance_km) : (entry.distanceKm != null ? Number(entry.distanceKm) : 0),
+        steps: entry.steps != null ? Number(entry.steps) : (entry.sessionSteps != null ? Number(entry.sessionSteps) : null),
+        sessionSteps: entry.sessionSteps != null ? Number(entry.sessionSteps) : (entry.steps != null ? Number(entry.steps) : null),
+        caloriesBurned: entry.caloriesBurned != null ? Number(entry.caloriesBurned) : (entry.calories_burned != null ? Number(entry.calories_burned) : null),
+        calories_burned: entry.calories_burned != null ? Number(entry.calories_burned) : (entry.caloriesBurned != null ? Number(entry.caloriesBurned) : null),
+        notes: entry.notes || null,
+        startTime: entry.startTime || null,
+        endTime: entry.endTime || null,
+        distanceMethod: entry.distanceMethod || null,
+        calorieMethod: entry.calorieMethod || null,
+        source: entry.source || 'apple_health',
+        syncStatus: entry.syncStatus || 'synced',
         createdAt: entry.createdAt || new Date().toISOString()
       }
       get().update(s => {

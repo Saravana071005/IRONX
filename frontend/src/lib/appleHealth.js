@@ -32,37 +32,147 @@ export const APPLE_HEALTH_PERMISSIONS = [
 ]
 
 /**
- * Checks whether Apple Health / HealthKit native bridge is available in current environment.
+ * Detects device hardware sensors and HealthKit bridge availability.
+ * Categorizes platform: 'ios_native', 'ios_web', 'desktop', 'mobile_other', or 'server'.
  */
-export async function checkAppleHealthAvailability() {
+export function detectDeviceSensorCapabilities() {
   if (typeof window === 'undefined') {
-    return { available: false, reason: 'Apple Health (HealthKit) is not available in server environment.', platform: 'server' }
-  }
-
-  // 1. Check Capacitor HealthKitBridge plugin
-  if (window.Capacitor?.isPluginAvailable?.('HealthKitBridge')) {
-    try {
-      const bridge = window.Capacitor.Plugins.HealthKitBridge
-      const res = await bridge.isAvailable()
-      return { available: !!res?.available, platform: 'ios_native', bridge: 'capacitor' }
-    } catch (e) {
-      return { available: false, reason: e.message, platform: 'ios_native' }
+    return {
+      platform: 'server',
+      isIos: false,
+      isDesktop: false,
+      hasHealthKitBridge: false,
+      bridgeType: 'none',
+      sensorSupport: 'none',
+      label: 'Server Environment',
+      canTrackLiveSteps: false
     }
   }
 
-  // 2. Check WebKit script message handlers (custom iOS wrapper)
-  if (window.webkit?.messageHandlers?.healthKit) {
-    return { available: true, platform: 'ios_native', bridge: 'webkit' }
+  const ua = navigator.userAgent || ''
+  const isIos = /iPhone|iPad|iPod/.test(ua)
+  const isDesktop = !(/iPhone|iPad|iPod|Android|Mobile|Tablet/.test(ua))
+
+  const hasCapacitor = !!window.Capacitor?.isPluginAvailable?.('HealthKitBridge')
+  const hasWebKit = !!window.webkit?.messageHandlers?.healthKit
+
+  if (hasCapacitor) {
+    return {
+      platform: 'ios_native',
+      isIos: true,
+      isDesktop: false,
+      hasHealthKitBridge: true,
+      bridgeType: 'capacitor',
+      sensorSupport: 'apple_health',
+      label: 'Apple Health (Native iOS Bridge)',
+      canTrackLiveSteps: true
+    }
   }
 
-  // 3. Web browser / PWA environment
-  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent || '')
+  if (hasWebKit) {
+    return {
+      platform: 'ios_native',
+      isIos: true,
+      isDesktop: false,
+      hasHealthKitBridge: true,
+      bridgeType: 'webkit',
+      sensorSupport: 'apple_health',
+      label: 'Apple Health (WebKit Bridge)',
+      canTrackLiveSteps: true
+    }
+  }
+
+  if (isIos) {
+    return {
+      platform: 'ios_web',
+      isIos: true,
+      isDesktop: false,
+      hasHealthKitBridge: false,
+      bridgeType: 'none',
+      sensorSupport: 'requires_native_app',
+      label: 'iPhone (Requires IRONX iOS App for Apple Health)',
+      canTrackLiveSteps: false
+    }
+  }
+
+  return {
+    platform: isDesktop ? 'desktop' : 'mobile_other',
+    isIos: false,
+    isDesktop: isDesktop,
+    hasHealthKitBridge: false,
+    bridgeType: 'none',
+    sensorSupport: 'none',
+    label: isDesktop ? 'Desktop PC (Apple Health Unavailable)' : 'Unsupported Device',
+    canTrackLiveSteps: false
+  }
+}
+
+/**
+ * Universal caller for native HealthKit bridge across Capacitor and WebKit message handlers.
+ */
+export async function callNativeHealthKit(method, args = {}) {
+  if (typeof window === 'undefined') return null
+
+  // 1. Capacitor HealthKitBridge
+  if (window.Capacitor?.isPluginAvailable?.('HealthKitBridge')) {
+    const plugin = window.Capacitor.Plugins.HealthKitBridge
+    if (plugin && typeof plugin[method] === 'function') {
+      return plugin[method](args)
+    }
+  }
+
+  // 2. WebKit script message handler
+  if (window.webkit?.messageHandlers?.healthKit) {
+    return new Promise((resolve, reject) => {
+      const callId = 'hk_' + Math.random().toString(36).slice(2, 9)
+      window._hkCallbacks = window._hkCallbacks || {}
+      window._hkCallbacks[callId] = { resolve, reject }
+      try {
+        window.webkit.messageHandlers.healthKit.postMessage({ method, args, callId })
+      } catch (err) {
+        delete window._hkCallbacks[callId]
+        reject(err)
+      }
+    })
+  }
+
+  return null
+}
+
+/**
+ * Checks whether Apple Health / HealthKit native bridge is available in current environment.
+ */
+export async function checkAppleHealthAvailability() {
+  const sensors = detectDeviceSensorCapabilities()
+  if (sensors.hasHealthKitBridge) {
+    try {
+      const res = await callNativeHealthKit('isAvailable')
+      const isAvail = res?.available !== false
+      return {
+        available: isAvail,
+        platform: 'ios_native',
+        bridge: sensors.bridgeType,
+        sensors
+      }
+    } catch (e) {
+      return {
+        available: false,
+        reason: e.message,
+        platform: 'ios_native',
+        sensors
+      }
+    }
+  }
+
   return {
     available: false,
-    reason: isIos
-      ? 'Apple Health integration requires the native IRONX iOS app.'
-      : 'Apple Health is only available on Apple iOS devices.',
-    platform: isIos ? 'ios_web' : 'desktop_or_android'
+    reason: sensors.isDesktop
+      ? 'Apple Health connection is unavailable on desktop PC.'
+      : (sensors.isIos
+          ? 'Apple Health integration requires the native IRONX iOS app.'
+          : 'Apple Health is only available on Apple iOS devices.'),
+    platform: sensors.platform,
+    sensors
   }
 }
 
@@ -103,23 +213,18 @@ export async function requestAppleHealthPermissions() {
   }
 
   try {
-    const bridge = window.Capacitor?.Plugins?.HealthKitBridge
-    if (bridge) {
-      const res = await bridge.requestPermissions()
-      const isGranted = res?.success || res?.status === 'granted'
-      saveStoredAppleHealthStatus({
-        connected: isGranted,
-        permission: isGranted ? 'granted' : 'denied',
-        lastRequested: Date.now()
-      })
-      return { success: isGranted, status: isGranted ? 'granted' : 'denied' }
-    }
+    const res = await callNativeHealthKit('requestPermissions')
+    const isGranted = res?.success || res?.status === 'granted'
+    saveStoredAppleHealthStatus({
+      connected: isGranted,
+      permission: isGranted ? 'granted' : 'denied',
+      lastRequested: Date.now()
+    })
+    return { success: isGranted, status: isGranted ? 'granted' : 'denied' }
   } catch (err) {
     saveStoredAppleHealthStatus({ connected: false, permission: 'denied', error: err.message })
     return { success: false, status: 'denied', error: err.message }
   }
-
-  return { success: false, status: 'unavailable', reason: 'Native bridge unavailable' }
 }
 
 /**
@@ -128,10 +233,9 @@ export async function requestAppleHealthPermissions() {
 export async function fetchDailyStepSummary(date = todayISO()) {
   const avail = await checkAppleHealthAvailability()
 
-  if (avail.available && window.Capacitor?.Plugins?.HealthKitBridge) {
+  if (avail.available) {
     try {
-      const bridge = window.Capacitor.Plugins.HealthKitBridge
-      const summary = await bridge.getDailyStepSummary({ date })
+      const summary = await callNativeHealthKit('getDailyStepSummary', { date })
       if (summary) {
         // Synchronize authoritative result with backend
         await syncDailyStepsToBackend(summary).catch(() => {})
@@ -300,9 +404,63 @@ export function calculateElapsedActiveSeconds(session, now = Date.now()) {
 }
 
 /**
+ * Queries discrete step-count samples from Apple HealthKit for an active walking session.
+ * Excludes paused intervals and never generates simulated/timer-based fake steps.
+ */
+export async function queryLiveSessionSteps(session) {
+  if (!session || !session.startTime) {
+    return { ok: false, steps: 0, syncStatus: 'no_session', reason: 'No active session' }
+  }
+
+  const avail = await checkAppleHealthAvailability()
+  if (!avail.available) {
+    return {
+      ok: false,
+      steps: Number(session.sessionSteps) || Number(session.steps) || 0,
+      syncStatus: avail.sensors?.isDesktop ? 'desktop_unsupported' : 'requires_native_bridge',
+      reason: avail.reason || 'Apple Health unavailable on this device'
+    }
+  }
+
+  try {
+    const now = Date.now()
+    const result = await callNativeHealthKit('getSessionStepSamples', {
+      startTime: session.startTime,
+      endTime: now
+    })
+
+    if (result && typeof result.session_steps === 'number') {
+      const realSteps = Math.round(result.session_steps)
+      return {
+        ok: true,
+        steps: realSteps,
+        sampleCount: result.sample_count || 0,
+        syncStatus: 'synced',
+        lastQueriedAt: now
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      steps: Number(session.sessionSteps) || Number(session.steps) || 0,
+      syncStatus: 'sync_error',
+      error: err.message
+    }
+  }
+
+  return {
+    ok: false,
+    steps: Number(session.sessionSteps) || Number(session.steps) || 0,
+    syncStatus: 'waiting_sensor',
+    reason: 'Waiting for real step data'
+  }
+}
+
+/**
  * Finalizes and saves a completed walking session:
  * Queries HealthKit discrete step samples for [startTime, endTime],
- * calculates distance, estimated calories using body weight, and posts to backend.
+ * preserves collected session steps, calculates distance & calories,
+ * and posts to backend before clearing active session state.
  */
 export async function stopAndFinalizeWalkingSession(session, userProfile = {}, bodyWeightKg = 70) {
   if (!session) return null
@@ -311,29 +469,32 @@ export async function stopAndFinalizeWalkingSession(session, userProfile = {}, b
   const activeSeconds = calculateElapsedActiveSeconds(session, endTime)
   const durationMinutes = Math.max(1, Math.round(activeSeconds / 60))
 
-  let sessionSteps = 0
-  let distanceKm = 0
-  let caloriesBurned = 0
-  let distanceMethod = 'height_stride_estimate'
-  let calorieMethod = 'met_formula'
+  // CRITICAL FIX: Retain valid session steps previously collected or passed from live tracking
+  let sessionSteps = Number(session.sessionSteps) || Number(session.steps) || 0
+  let distanceKm = Number(session.distanceKm) || Number(session.distance_km) || 0
+  let caloriesBurned = Number(session.caloriesBurned) || Number(session.calories_burned) || 0
+  let distanceMethod = session.distanceMethod || 'height_stride_estimate'
+  let calorieMethod = session.calorieMethod || 'met_formula'
   let syncStatus = 'synced'
 
   // 1. Query discrete HealthKit samples for session window [startTime, endTime]
   const avail = await checkAppleHealthAvailability()
-  if (avail.available && window.Capacitor?.Plugins?.HealthKitBridge) {
+  if (avail.available) {
     try {
-      const bridge = window.Capacitor.Plugins.HealthKitBridge
-      const sampleResult = await bridge.getSessionStepSamples({
+      const sampleResult = await callNativeHealthKit('getSessionStepSamples', {
         startTime: session.startTime,
         endTime
       })
 
-      if (sampleResult && sampleResult.session_steps > 0) {
+      if (sampleResult && typeof sampleResult.session_steps === 'number') {
         sessionSteps = Math.round(sampleResult.session_steps)
+        syncStatus = 'synced'
+      } else if (sessionSteps === 0) {
+        syncStatus = 'waiting_sync'
       }
 
       // Query session distance & energy
-      const deResult = await bridge.getSessionDistanceAndEnergy({
+      const deResult = await callNativeHealthKit('getSessionDistanceAndEnergy', {
         startTime: session.startTime,
         endTime
       })
@@ -349,7 +510,11 @@ export async function stopAndFinalizeWalkingSession(session, userProfile = {}, b
       }
     } catch (e) {
       console.warn('HealthKit session sample query error:', e.message)
-      syncStatus = 'waiting_sync'
+      syncStatus = sessionSteps > 0 ? 'synced' : 'waiting_sync'
+    }
+  } else {
+    if (sessionSteps === 0) {
+      syncStatus = avail.sensors?.isDesktop ? 'desktop_unsupported' : 'requires_native_bridge'
     }
   }
 
@@ -372,6 +537,7 @@ export async function stopAndFinalizeWalkingSession(session, userProfile = {}, b
     status: 'completed',
     endTime,
     durationMinutes,
+    duration_min: durationMinutes,
     sessionSteps,
     steps: sessionSteps,
     distanceKm,
@@ -380,13 +546,14 @@ export async function stopAndFinalizeWalkingSession(session, userProfile = {}, b
     calories_burned: caloriesBurned,
     distanceMethod,
     calorieMethod,
+    source: avail.available ? 'apple_health' : (avail.sensors?.isDesktop ? 'desktop_client' : 'web_client'),
     syncStatus,
     updatedAt: new Date().toISOString()
   }
 
-  // Persist to backend
+  // 4. Safe Save Sequence: Persist to backend and wait for confirmation
   try {
-    await api('/api/healthkit/cardio-session', {
+    const res = await api('/api/healthkit/cardio-session', {
       method: 'POST',
       body: JSON.stringify({
         id: completedSession.id,
@@ -400,14 +567,26 @@ export async function stopAndFinalizeWalkingSession(session, userProfile = {}, b
         caloriesBurned: completedSession.caloriesBurned,
         distanceMethod: completedSession.distanceMethod,
         calorieMethod: completedSession.calorieMethod,
-        source: 'apple_health',
+        source: completedSession.source,
         syncStatus: completedSession.syncStatus,
         pauses: completedSession.pauses,
         notes: completedSession.notes
       })
     })
+
+    if (res?.ok && res.session) {
+      completedSession.id = res.session.id || completedSession.id
+      completedSession.sessionSteps = Number(res.session.steps != null ? res.session.steps : completedSession.sessionSteps)
+      completedSession.steps = completedSession.sessionSteps
+      completedSession.distanceKm = Number(res.session.distance_km != null ? res.session.distance_km : completedSession.distanceKm)
+      completedSession.distance_km = completedSession.distanceKm
+      completedSession.caloriesBurned = Number(res.session.calories_burned != null ? res.session.calories_burned : completedSession.caloriesBurned)
+      completedSession.calories_burned = completedSession.caloriesBurned
+      completedSession.syncStatus = res.session.sync_status || completedSession.syncStatus
+    }
   } catch (err) {
     console.warn('Failed to sync walking session to backend:', err.message)
+    // Local session remains intact and returned with full values
   }
 
   clearActiveWalkingSession()

@@ -297,6 +297,13 @@ export function getDb() {
     try {
       db.exec("ALTER TABLE meal_logs ADD COLUMN notes TEXT");
     } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN start_time TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN end_time TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN distance_method TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN calorie_method TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN source TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN sync_status TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN pauses TEXT"); } catch {}
 
     // Safe migration: seed user_targets from user_nutrition_targets if user_targets is empty
     try {
@@ -776,7 +783,8 @@ export function deleteWaterLog(id, userId) {
 export function getCardioLogs(userId, date) {
   const d = getDb();
   return d.prepare(`
-    SELECT id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes, created_at
+    SELECT id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes,
+           start_time, end_time, distance_method, calorie_method, source, sync_status, pauses, created_at
     FROM cardio_logs
     WHERE user_id = ? AND date = ?
     ORDER BY created_at ASC
@@ -788,8 +796,9 @@ export function addCardioLog(entry) {
   const id = entry.id || ('cardio_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
   d.prepare(`
     INSERT OR REPLACE INTO cardio_logs (
-      id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes,
+      start_time, end_time, distance_method, calorie_method, source, sync_status, pauses, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     entry.user_id,
@@ -800,6 +809,13 @@ export function addCardioLog(entry) {
     entry.steps != null ? entry.steps : null,
     entry.calories_burned != null ? entry.calories_burned : null,
     entry.notes || null,
+    entry.start_time || null,
+    entry.end_time || null,
+    entry.distance_method || null,
+    entry.calorie_method || null,
+    entry.source || null,
+    entry.sync_status || null,
+    entry.pauses ? (typeof entry.pauses === 'string' ? entry.pauses : JSON.stringify(entry.pauses)) : null,
     entry.created_at || new Date().toISOString()
   );
   if (process.env.MONGODB_URI) {
