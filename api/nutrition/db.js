@@ -66,6 +66,20 @@ export function getDb() {
       );
       CREATE INDEX IF NOT EXISTS idx_cardio_user_date ON cardio_logs(user_id, date);
 
+      CREATE TABLE IF NOT EXISTS daily_step_logs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        steps REAL NOT NULL,
+        distance_km REAL,
+        active_energy_kcal REAL,
+        source TEXT NOT NULL DEFAULT 'apple_health',
+        synced_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_steps_user_date ON daily_step_logs(user_id, date);
+
       CREATE TABLE IF NOT EXISTS strength_logs (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -834,6 +848,84 @@ export function deleteCardioLog(id, userId) {
   return res.changes > 0;
 }
 
+/* ==================== Daily Step Logs (Apple Health) ==================== */
+export function getDailyStepLog(userId, date) {
+  if (!userId || !date) return null;
+  const d = getDb();
+  return d.prepare(`
+    SELECT id, user_id, date, steps, distance_km, active_energy_kcal, source, synced_at, created_at, updated_at
+    FROM daily_step_logs
+    WHERE user_id = ? AND date = ?
+  `).get(userId, date) || null;
+}
+
+export function upsertDailyStepLog(entry) {
+  if (!entry || !entry.user_id || !entry.date) return null;
+  const d = getDb();
+  const id = entry.id || ('steps_' + entry.user_id + '_' + entry.date);
+  const now = new Date().toISOString();
+  const existing = d.prepare("SELECT * FROM daily_step_logs WHERE user_id = ? AND date = ?").get(entry.user_id, entry.date);
+  
+  if (existing) {
+    d.prepare(`
+      UPDATE daily_step_logs
+      SET steps = ?, distance_km = ?, active_energy_kcal = ?, source = ?, synced_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      entry.steps != null ? Number(entry.steps) : existing.steps,
+      entry.distance_km != null ? Number(entry.distance_km) : existing.distance_km,
+      entry.active_energy_kcal != null ? Number(entry.active_energy_kcal) : existing.active_energy_kcal,
+      entry.source || existing.source || 'apple_health',
+      entry.synced_at || now,
+      now,
+      existing.id
+    );
+  } else {
+    d.prepare(`
+      INSERT INTO daily_step_logs (
+        id, user_id, date, steps, distance_km, active_energy_kcal, source, synced_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      entry.user_id,
+      entry.date,
+      Number(entry.steps) || 0,
+      entry.distance_km != null ? Number(entry.distance_km) : null,
+      entry.active_energy_kcal != null ? Number(entry.active_energy_kcal) : null,
+      entry.source || 'apple_health',
+      entry.synced_at || now,
+      entry.created_at || now,
+      now
+    );
+  }
+
+  if (process.env.MONGODB_URI) {
+    getMongoDb().then(mongo => {
+      if (mongo) {
+        mongo.collection('daily_step_logs').updateOne(
+          { user_id: entry.user_id, date: entry.date },
+          { $set: { ...entry, id, updated_at: now } },
+          { upsert: true }
+        ).catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
+  return d.prepare("SELECT * FROM daily_step_logs WHERE user_id = ? AND date = ?").get(entry.user_id, entry.date);
+}
+
+export function getDailyStepHistory(userId, limit = 30) {
+  if (!userId) return [];
+  const d = getDb();
+  return d.prepare(`
+    SELECT id, user_id, date, steps, distance_km, active_energy_kcal, source, synced_at, created_at, updated_at
+    FROM daily_step_logs
+    WHERE user_id = ?
+    ORDER BY date DESC
+    LIMIT ?
+  `).all(userId, limit);
+}
+
 /* ==================== Strength Logs ==================== */
 export function getStrengthLogs(userId, date) {
   const d = getDb();
@@ -1089,6 +1181,7 @@ export function clearAllNutritionDataForUser(userId) {
     try { d.prepare("DELETE FROM meal_logs WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM water_logs WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM cardio_logs WHERE user_id = ?").run(userId); } catch {}
+    try { d.prepare("DELETE FROM daily_step_logs WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM strength_logs WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM user_nutrition_targets WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM user_targets WHERE user_id = ?").run(userId); } catch {}

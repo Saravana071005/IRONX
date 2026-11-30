@@ -7,7 +7,8 @@ import { t } from '../lib/i18n.js'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { exportDailyReportPdf } from '../lib/exportDailyReportPdf.js'
-import { cardioSheet, confirmSheet, FinishSummary } from '../sheets.jsx'
+import { cardioSheet, confirmSheet, FinishSummary, cardioWalkingTrackerSheet } from '../sheets.jsx'
+import DailyStepsCard from '../components/DailyStepsCard.jsx'
 import { nav } from '../lib/nav.js'
 import {
   BodyWeightCard,
@@ -2065,6 +2066,12 @@ export default function Nutrition({ initialTab = 'today_plan' } = {}) {
         )}
       </div>
 
+      {/* SECTION B-2: Daily Steps (Apple Health Auto-Tracking) */}
+      <DailyStepsCard
+        date={date}
+        onStartWalk={() => cardioWalkingTrackerSheet(() => loadDayData(date))}
+      />
+
       {/* SECTION C: Cardio Activity Log */}
       <div className="card" style={{ marginBottom: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
@@ -2072,15 +2079,26 @@ export default function Nutrition({ initialTab = 'today_plan' } = {}) {
             <span style={{ color: 'var(--orange)', fontSize: '1.2rem' }}><Icon name="figureRun" /></span>
             <h2 style={{ fontSize: '1.2rem', fontWeight: 700, margin: 0 }}>{t('Cardio Activity Log')}</h2>
           </div>
-          <Button
-            variant="acc"
-            icon="plus"
-            size="small"
-            onClick={() => handleOpenCardioModal()}
-            style={{ fontWeight: 600 }}
-          >
-            {t('Add Cardio Session')}
-          </Button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Button
+              variant="acc"
+              icon="figureRun"
+              size="small"
+              onClick={() => cardioWalkingTrackerSheet(() => loadDayData(date))}
+              style={{ fontWeight: 700 }}
+            >
+              {t('Cardio Walk')}
+            </Button>
+            <Button
+              variant="ghost"
+              icon="plus"
+              size="small"
+              onClick={() => handleOpenCardioModal()}
+              style={{ fontWeight: 600 }}
+            >
+              {t('Add Session')}
+            </Button>
+          </div>
         </div>
 
         {allCardioForDay.length === 0 ? (
@@ -2104,7 +2122,14 @@ export default function Nutrition({ initialTab = 'today_plan' } = {}) {
               <tbody>
                 {allCardioForDay.map(c => (
                   <tr key={c.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '10px', fontWeight: 600, textTransform: 'capitalize' }}>{c.activity_type || c.activity}</td>
+                    <td style={{ padding: '10px', fontWeight: 600 }}>
+                      <div style={{ textTransform: 'capitalize' }}>{c.activity_type || c.activity}</div>
+                      {Number(c.steps) > 0 && (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--mint, #2EC4B6)', fontWeight: 700, marginTop: 2 }}>
+                          {Number(c.steps).toLocaleString()} {t('session steps')}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ padding: '10px' }}>{c.duration_min} min</td>
                     <td style={{ padding: '10px' }}>{c.distance_km != null ? `${c.distance_km} km` : '-'}</td>
                     <td style={{ padding: '10px', color: 'var(--orange)', fontWeight: 600 }}>{c.calories_burned != null ? `${c.calories_burned} kcal` : '-'}</td>

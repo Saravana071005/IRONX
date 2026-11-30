@@ -26,6 +26,7 @@ import { nextPrescription, applyPrescription, policyFor, defaultIncrement, POLIC
 import { MOBILE, shareExport } from './lib/mobile.js'
 import CardioModal from './components/CardioModal.jsx'
 import CardioTracker from './components/CardioTracker.jsx'
+import CardioWalkingTracker from './components/CardioWalkingTracker.jsx'
 import WeightProgressModal from './components/WeightProgressModal.jsx'
 import { PREDEFINED_WORKOUT_GROUPS } from './lib/customPlanner.js'
 
@@ -1568,6 +1569,12 @@ function PostWorkoutWeightPrompt({ w, prs, e1prs, progressionData, close }) {
 export function gpsCardioTrackerSheet(onSaved = null) {
   ui().openSheet(close => (
     <CardioTracker onClose={close} onSaved={onSaved} />
+  ))
+}
+
+export function cardioWalkingTrackerSheet(onSaved = null) {
+  ui().openSheet(close => (
+    <CardioWalkingTracker onClose={close} onSaved={onSaved} />
   ))
 }
 

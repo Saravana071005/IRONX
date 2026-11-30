@@ -45,5 +45,9 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSHealthShareUsageDescription</key>
+	<string>IRONX requires access to Apple Health to automatically synchronize your daily step count, walking distance, active energy burned, and track dedicated cardio walking sessions.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>IRONX uses Apple Health to record completed cardio walking sessions and track your cardiovascular progress.</string>
 </dict>
 </plist>

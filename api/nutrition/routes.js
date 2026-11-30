@@ -53,6 +53,7 @@ import {
   deleteStrengthLog,
   getDailyHealthSettings,
   setDailyHealthSettings,
+  getDailyStepLog,
   syncHealthLogsFromMongo,
   getMealTemplates,
   saveMealTemplate,
@@ -151,6 +152,7 @@ export function nutritionRoutes({ json, readBody, readSession }) {
       const cardio = getCardioLogs(user.id, date);
       const strength = getStrengthLogs(user.id, date);
       const settings = getDailyHealthSettings(user.id);
+      const dailyStepDoc = getDailyStepLog(user.id, date);
 
       // Calculate food totals & meal subtotals
       const foodTotals = {
@@ -233,6 +235,15 @@ export function nutritionRoutes({ json, readBody, readSession }) {
         water,
         cardio,
         strength,
+        daily_steps: dailyStepDoc ? {
+          id: dailyStepDoc.id,
+          date: dailyStepDoc.date,
+          steps: dailyStepDoc.steps,
+          distance_km: dailyStepDoc.distance_km,
+          active_energy_kcal: dailyStepDoc.active_energy_kcal,
+          source: dailyStepDoc.source,
+          synced_at: dailyStepDoc.synced_at
+        } : null,
         totals: {
           food_count: foods.length,
           calories_consumed: caloriesConsumed,
@@ -256,6 +267,7 @@ export function nutritionRoutes({ json, readBody, readSession }) {
           strength_duration_min: strengthDurationMin,
           total_workout_duration_min: totalWorkoutDurationMin,
           total_steps: cardioSteps,
+          daily_steps: dailyStepDoc ? dailyStepDoc.steps : 0,
           exercise_calories_burned: totalExerciseCaloriesBurned
         }
       });
