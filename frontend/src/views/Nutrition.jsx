@@ -7,7 +7,8 @@ import { t } from '../lib/i18n.js'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { exportDailyReportPdf } from '../lib/exportDailyReportPdf.js'
-import { cardioSheet, confirmSheet } from '../sheets.jsx'
+import { cardioSheet, confirmSheet, FinishSummary } from '../sheets.jsx'
+import { nav } from '../lib/nav.js'
 import {
   BodyWeightCard,
   LogWeightModal,
@@ -306,10 +307,50 @@ export default function Nutrition({ initialTab = 'today_plan' } = {}) {
     loadDayData(date)
   }, [date, user])
 
-  // Completed strength workouts for the selected date from S.workouts
+  // Completed strength workouts for the selected date from S.workouts (excluding reset/archived)
   const completedWorkoutsForDay = useMemo(() => {
-    return (S.workouts || []).filter(w => w && (w.d === date || w.date === date))
+    return (S.workouts || []).filter(w => w && !w.resetStatus && !w.archived && w.completed !== false && (w.d === date || w.date === date))
   }, [S.workouts, date])
+
+  const [resettingWorkoutId, setResettingWorkoutId] = useState(null)
+
+  const handleViewWorkoutSummary = (w) => {
+    useUI.getState().openSheet(c => (
+      <FinishSummary
+        w={w}
+        prs={w.prs || []}
+        close={c}
+      />
+    ), { kind: 'center', locked: true, className: 'finish-summary-modal' })
+  }
+
+  const handlePromptResetWorkout = (w) => {
+    const groupName = w.name || t('Strength Workout')
+    confirmSheet({
+      title: t('Reset Completed Workout?'),
+      message: t('You are about to reset today’s completed {0} workout. Its current completed status and exercise entries will be cleared so you can start fresh.', groupName),
+      confirmText: t('Reset & Start Fresh'),
+      cancelText: t('Cancel'),
+      danger: true,
+      onConfirm: async () => {
+        setResettingWorkoutId(w.id)
+        try {
+          const res = await useStore.getState().resetCompletedWorkout(w.id)
+          if (res.ok) {
+            useUI.getState().toast(t('Fresh workout started: {0}', groupName))
+            loadDayData(date)
+            nav('/workout')
+          } else {
+            useUI.getState().toast(res.error || t('Failed to reset workout'))
+          }
+        } catch (err) {
+          useUI.getState().toast(err.message || t('Error resetting workout'))
+        } finally {
+          setResettingWorkoutId(null)
+        }
+      }
+    })
+  }
 
   // Unified cardio activities from store and health log
   const allCardioForDay = useMemo(() => {
@@ -2123,6 +2164,36 @@ export default function Nutrition({ initialTab = 'today_plan' } = {}) {
           </Button>
         </div>
 
+        {/* Active / Fresh Session Notice if in progress or prepared */}
+        {S.active && (S.active.d === date || S.active.d === todayISO()) && (
+          <div style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 16px', border: '1px solid var(--theme-accent-border, var(--borders, #303036))', marginBottom: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: 'var(--label)' }}>
+                    {S.active.name || t('Strength Workout')}
+                  </h3>
+                  <span style={{ background: 'color-mix(in srgb, var(--acc) 18%, transparent)', color: 'var(--acc)', padding: '2px 8px', borderRadius: 9999, fontSize: 11, fontWeight: 700 }}>
+                    {t('Fresh Session Ready')}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--label-2)', marginTop: 4 }}>
+                  {S.active.entries?.length || 0} {t('exercises pending')} · {t('All exercises incomplete and ready for new logging')}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn primary small"
+                onClick={() => nav('/workout')}
+                style={{ borderRadius: 9999, padding: '8px 18px', fontWeight: 700, fontSize: 13 }}
+              >
+                <Icon name="dumbbell" size={14} style={{ marginRight: 6 }} />
+                <span>{t('Continue Workout')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {completedWorkoutsForDay.length === 0 && strength.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '28px 16px', color: 'var(--muted)', background: 'var(--surface-2)', borderRadius: 12 }}>
             <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--label)' }}>
@@ -2152,6 +2223,55 @@ export default function Nutrition({ initialTab = 'today_plan' } = {}) {
                       <div style={{ fontSize: 12, color: 'var(--label-2)', marginTop: 2 }}>
                         {durMin} {t('min')} · {w.entries?.length || 0} {t('exercises')} · {totalSets} {t('sets')}
                       </div>
+                    </div>
+
+                    {/* Actions: View in Health & Reset Completed Workout */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleViewWorkoutSummary(w)}
+                        style={{
+                          background: 'var(--surface)',
+                          border: '1px solid var(--borders, #303036)',
+                          borderRadius: 8,
+                          color: 'var(--label)',
+                          padding: '6px 12px',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          transition: 'background 0.15s ease'
+                        }}
+                      >
+                        <Icon name="chartLine" size={13} />
+                        <span>{t('View in Health')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handlePromptResetWorkout(w)}
+                        disabled={resettingWorkoutId === w.id}
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.10)',
+                          border: '1px solid rgba(239, 68, 68, 0.28)',
+                          borderRadius: 8,
+                          color: '#EF4444',
+                          padding: '6px 12px',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: resettingWorkoutId === w.id ? 'not-allowed' : 'pointer',
+                          opacity: resettingWorkoutId === w.id ? 0.6 : 1,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          transition: 'background 0.15s ease, border-color 0.15s ease'
+                        }}
+                      >
+                        <Icon name="reset" size={13} />
+                        <span>{resettingWorkoutId === w.id ? t('Resetting...') : t('Reset Completed Workout')}</span>
+                      </button>
                     </div>
                   </div>
 

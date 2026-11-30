@@ -1611,6 +1611,207 @@ const routes = {
     }
   },
 
+  /* ---------- Reset Completed Workout & Start Fresh Session ---------- */
+  'POST /api/workout/reset': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+    const body = await readBody(req);
+    const workoutId = body?.workoutId;
+    if (!workoutId) return json(res, 400, { error: 'workoutId is required' });
+
+    const now = new Date().toISOString();
+    try {
+      const st = readState(user.id) || { workouts: [], active: null };
+      st.workouts = st.workouts || [];
+
+      // 1. Find the target completed workout
+      let targetW = st.workouts.find(w => w.id === workoutId);
+
+      // Check if already reset (Idempotency)
+      if (!targetW || targetW.resetStatus) {
+        if (st.active && st.active.previousWorkoutId === workoutId) {
+          return json(res, 200, {
+            ok: true,
+            idempotent: true,
+            message: 'Workout already reset',
+            resetWorkoutId: workoutId,
+            newSessionId: st.active.id,
+            active: st.active
+          });
+        }
+        if (!targetW) {
+          return json(res, 404, { error: 'Workout session not found' });
+        }
+      }
+
+      // 2. Verify ownership
+      if (targetW.userId && targetW.userId !== user.id) {
+        return json(res, 403, { error: 'Not authorized to reset this workout' });
+      }
+
+      // 3. Mark the old session as reset & archived (preserving it safely without deletion)
+      targetW.resetStatus = true;
+      targetW.archived = true;
+      targetW.completed = false;
+      targetW.resetAt = Date.now();
+
+      // 4. Build fresh workout session for the same workout group with zero completed sets
+      let template = null;
+      if (targetW.routineId || targetW.name) {
+        template = (st.workoutTemplates || []).find(t =>
+          (targetW.routineId && t.id === targetW.routineId) ||
+          (t.name && targetW.name && t.name.toLowerCase() === targetW.name.toLowerCase())
+        );
+      }
+
+      let freshEntries = [];
+      if (template && Array.isArray(template.exercises) && template.exercises.length > 0) {
+        freshEntries = template.exercises.map(ex => {
+          const count = Number(ex.sets) || 3;
+          const sets = [];
+          for (let i = 0; i < count; i++) {
+            sets.push({
+              setNumber: i + 1,
+              w: 0,
+              r: Number(ex.reps) || 10,
+              done: false, // 100% incomplete
+              completed: false,
+              warmup: false
+            });
+          }
+          return {
+            id: ex.id,
+            exerciseId: ex.id,
+            name: ex.name || ex.id,
+            category: ex.category || 'other',
+            bodyPart: ex.category || 'other',
+            target: { sets: count, reps: Number(ex.reps) || 10, weight: 0 },
+            sets
+          };
+        });
+      } else {
+        freshEntries = (targetW.entries || []).map(e => ({
+          id: e.id,
+          exerciseId: e.id,
+          name: e.name || e.id,
+          category: e.category || 'other',
+          bodyPart: e.bodyPart || 'other',
+          target: e.target ? { ...e.target, weight: 0 } : null,
+          sets: (e.sets || []).map((s, idx) => ({
+            setNumber: idx + 1,
+            w: 0,
+            r: Number(e.target?.reps) || Number(s.r) || 10,
+            done: false, // Incomplete!
+            completed: false,
+            warmup: false
+          }))
+        }));
+      }
+
+      const newSessionId = 'w_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      const freshActive = {
+        id: newSessionId,
+        userId: user.id,
+        previousWorkoutId: workoutId,
+        d: targetW.d || new Date().toISOString().slice(0, 10),
+        start: Date.now(),
+        routineId: targetW.routineId || template?.id || null,
+        name: targetW.name || template?.name || 'Strength Workout',
+        bw: targetW.bw || null,
+        cur: 0,
+        entries: freshEntries
+      };
+
+      st.active = freshActive;
+
+      // 5. Recalculate PRs exclusively from remaining valid workouts
+      const validWorkouts = st.workouts.filter(w => w && !w.resetStatus && !w.archived && w.completed !== false);
+      const prMap = new Map();
+      for (const vw of validWorkouts) {
+        for (const en of (vw.entries || [])) {
+          const doneSets = (en.sets || []).filter(s => s && (s.done || s.completed) && !s.warmup);
+          for (const s of doneSets) {
+            const wVal = Number(s.w) || 0;
+            const rVal = Number(s.r) || 0;
+            if (wVal > 0) {
+              const key = en.id + '_max_weight';
+              const cur = prMap.get(key);
+              if (!cur || wVal > cur.value) {
+                prMap.set(key, {
+                  id: 'pr_' + en.id + '_w_' + wVal + '_' + vw.d,
+                  exId: en.id,
+                  exName: en.name || en.id,
+                  metric: 'max_weight',
+                  value: wVal,
+                  reps: rVal,
+                  date: vw.d,
+                  workoutId: vw.id
+                });
+              }
+            }
+          }
+        }
+      }
+      st.prVault = Array.from(prMap.values());
+
+      // Recalculate exercise top weights
+      st.exWeights = {};
+      for (const vw of validWorkouts) {
+        for (const en of (vw.entries || [])) {
+          const mx = Math.max(0, ...(en.sets || []).filter(s => (s.done || s.completed) && !s.warmup).map(s => Number(s.w) || 0));
+          if (mx > 0) {
+            const cur = st.exWeights[en.id];
+            if (!cur || mx > cur.w) st.exWeights[en.id] = { w: mx, d: vw.d };
+          }
+        }
+      }
+
+      st._ts = Date.now();
+      atomicWrite(stateFile(user.id), JSON.stringify(st));
+
+      // 6. MongoDB Persistence
+      if (process.env.MONGODB_URI) {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('workout_sessions').updateOne(
+            { id: workoutId, userId: user.id },
+            { $set: { resetStatus: true, archived: true, completed: false, resetAt: now } }
+          ).catch(() => {});
+
+          await mongo.collection('active_workout_sessions').updateOne(
+            { userId: user.id },
+            { $set: { userId: user.id, active: freshActive, updatedAt: now } },
+            { upsert: true }
+          ).catch(() => {});
+
+          await mongo.collection('states').updateOne(
+            { userId: user.id },
+            {
+              $set: {
+                'state.workouts': st.workouts,
+                'state.active': freshActive,
+                'state.prVault': st.prVault,
+                'state.exWeights': st.exWeights,
+                updatedAt: now
+              }
+            }
+          ).catch(() => {});
+        }
+      }
+
+      return json(res, 200, {
+        ok: true,
+        message: 'Workout reset successfully',
+        resetWorkoutId: workoutId,
+        newSessionId,
+        active: freshActive,
+        prVault: st.prVault
+      });
+    } catch (err) {
+      json(res, 500, { error: err.message });
+    }
+  },
+
   /* ---------- User Settings & Account Isolation ---------- */
   'GET /api/settings': async (req, res) => {
     const user = readSession(req);

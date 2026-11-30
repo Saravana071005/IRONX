@@ -299,6 +299,152 @@ export const useStore = create((set, get) => {
       }
     },
 
+    async resetCompletedWorkout(workoutId) {
+      const user = get().user
+      const S = get().S
+      const workouts = S.workouts || []
+      const targetW = workouts.find(w => w.id === workoutId)
+      if (!targetW) return { ok: false, error: 'Workout not found' }
+
+      // 1. Prepare fresh session for the same workout group with zero completed sets
+      let template = null
+      if (targetW.routineId || targetW.name) {
+        template = (S.workoutTemplates || []).find(t =>
+          (targetW.routineId && t.id === targetW.routineId) ||
+          (t.name && targetW.name && t.name.toLowerCase() === targetW.name.toLowerCase())
+        )
+      }
+
+      let freshEntries = []
+      if (template && Array.isArray(template.exercises) && template.exercises.length > 0) {
+        freshEntries = template.exercises.map(ex => {
+          const count = Number(ex.sets) || 3
+          const sets = []
+          for (let i = 0; i < count; i++) {
+            sets.push({
+              setNumber: i + 1,
+              w: 0,
+              r: Number(ex.reps) || 10,
+              done: false, // 100% incomplete
+              completed: false,
+              warmup: false
+            })
+          }
+          return {
+            id: ex.id,
+            exerciseId: ex.id,
+            name: ex.name || ex.id,
+            category: ex.category || 'other',
+            bodyPart: ex.category || 'other',
+            target: { sets: count, reps: Number(ex.reps) || 10, weight: 0 },
+            sets
+          }
+        })
+      } else {
+        freshEntries = (targetW.entries || []).map(e => ({
+          id: e.id,
+          exerciseId: e.id,
+          name: e.name || e.id,
+          category: e.category || 'other',
+          bodyPart: e.bodyPart || 'other',
+          target: e.target ? { ...e.target, weight: 0 } : null,
+          sets: (e.sets || []).map((s, idx) => ({
+            setNumber: idx + 1,
+            w: 0,
+            r: Number(e.target?.reps) || Number(s.r) || 10,
+            done: false, // Incomplete!
+            completed: false,
+            warmup: false
+          }))
+        }))
+      }
+
+      const newSessionId = 'w_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+      const freshActive = {
+        id: newSessionId,
+        userId: user?.id || null,
+        previousWorkoutId: workoutId,
+        d: targetW.d || todayISO(),
+        start: Date.now(),
+        routineId: targetW.routineId || template?.id || null,
+        name: targetW.name || template?.name || 'Strength Workout',
+        bw: targetW.bw || null,
+        cur: 0,
+        entries: freshEntries
+      }
+
+      // 2. Perform optimistic local store mutation
+      get().update(s => {
+        const item = (s.workouts || []).find(w => w.id === workoutId)
+        if (item) {
+          item.resetStatus = true
+          item.archived = true
+          item.completed = false
+          item.resetAt = Date.now()
+        }
+        s.active = freshActive
+
+        // Recalculate PRs exclusively from remaining valid workouts
+        const validWorkouts = (s.workouts || []).filter(w => w && !w.resetStatus && !w.archived && w.completed !== false)
+        const { vault } = detectPersonalRecords(validWorkouts, [])
+        s.prVault = vault
+
+        // Recalculate exercise top weights
+        s.exWeights = {}
+        for (const vw of validWorkouts) {
+          for (const en of (vw.entries || [])) {
+            const mx = Math.max(0, ...(en.sets || []).filter(st => (st.done || st.completed) && !st.warmup).map(st => Number(st.w) || 0))
+            if (mx > 0) {
+              const cur = s.exWeights[en.id]
+              if (!cur || mx > cur.w) s.exWeights[en.id] = { w: mx, d: vw.d }
+            }
+          }
+        }
+      })
+
+      // 3. Clear from daily health log storage in localStorage
+      try {
+        const healthKey = getHealthStorageKey(user?.id, targetW.d)
+        const rawHealth = localStorage.getItem(healthKey)
+        if (rawHealth) {
+          const healthData = JSON.parse(rawHealth)
+          if (healthData.strength) {
+            healthData.strength = healthData.strength.filter(st => st.workout_id !== workoutId && st.id !== 'str_' + workoutId)
+            localStorage.setItem(healthKey, JSON.stringify(healthData))
+          }
+        }
+        localStorage.removeItem('gym_last_completed_workout')
+      } catch {}
+
+      saveActiveWorkoutLocally(freshActive, user?.id)
+
+      // 4. Send authoritative request to backend if signed in
+      if (user) {
+        try {
+          const res = await api('/api/workout/reset', {
+            method: 'POST',
+            body: JSON.stringify({ workoutId }),
+            timeout: 5000
+          })
+          if (res && res.newSessionId) {
+            if (res.newSessionId !== freshActive.id) {
+              freshActive.id = res.newSessionId
+              get().update(s => {
+                if (s.active && s.active.previousWorkoutId === workoutId) {
+                  s.active.id = res.newSessionId
+                }
+              })
+              saveActiveWorkoutLocally(freshActive, user?.id)
+            }
+          }
+        } catch (err) {
+          console.warn('Backend reset workout failed, preserved local reset state:', err)
+        }
+      }
+
+      return { ok: true, newSessionId: freshActive.id, active: freshActive, workout: targetW }
+    },
+
     // Mutate a draft of S via producer fn, then persist + schedule sync.
     update(mut, push = true) {
       const S = clone(get().S)

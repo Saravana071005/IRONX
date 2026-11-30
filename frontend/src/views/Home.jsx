@@ -1,10 +1,11 @@
 import { Component, useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore, getHealthStorageKey } from '../store/useStore.js'
+import { useUI } from '../store/useUI.js'
 import { effectiveRoutine, effectiveRoutineId, streakWeeks, lastBW, setsDone } from '../lib/history.js'
 import { fmtNum, fmtDate, todayISO, isoOf, weekKey, DAYS } from '../lib/format.js'
 import { t, dateLocale } from '../lib/i18n.js'
-import { bwSheet, goalSheet, dayOverrideSheet, calendarSheet, startFlow, loadStarterPlan, bwDeltaColor, cardioSheet, weightProgressSheet } from '../sheets.jsx'
+import { bwSheet, goalSheet, dayOverrideSheet, calendarSheet, startFlow, loadStarterPlan, bwDeltaColor, cardioSheet, weightProgressSheet, confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { coachAvailable, hasConsent } from '../lib/coach.js'
@@ -337,6 +338,29 @@ export default function Home() {
       return
     }
     nav('/planner')
+  }
+
+  const handlePromptResetWorkout = (w) => {
+    if (!w) return
+    const groupName = w.name || t('Strength Workout')
+    confirmSheet({
+      title: t('Reset Completed Workout?'),
+      message: t('You are about to reset today’s completed {0} workout. Its current completed status and exercise entries will be cleared so you can start fresh.', groupName),
+      confirmText: t('Reset & Start Fresh'),
+      cancelText: t('Cancel'),
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await useStore.getState().resetCompletedWorkout(w.id)
+          if (res.ok) {
+            useUI.getState().toast(t('Fresh workout started: {0}', groupName))
+            nav('/workout')
+          }
+        } catch (err) {
+          useUI.getState().toast(err.message || t('Error resetting workout'))
+        }
+      }
+    })
   }
 
   // Weight Progress Chart Points: ONLY real manually recorded entries in chronological order
@@ -770,10 +794,6 @@ export default function Home() {
                   </div>
                 )}
               </div>
-            ) : !hasTemplates ? (
-              <div style={{ color: 'var(--label-2)', fontSize: 13, marginTop: 10, maxWidth: 520, lineHeight: 1.45 }}>
-                {t('Create your workout template to start tracking your fitness journey.')}
-              </div>
             ) : S?.active || scheduledTemplate ? (
               /* Clean Fitness Metrics Row */
               <div
@@ -800,6 +820,10 @@ export default function Home() {
                   <span>~380 kcal</span>
                 </div>
               </div>
+            ) : !hasTemplates ? (
+              <div style={{ color: 'var(--label-2)', fontSize: 13, marginTop: 10, maxWidth: 520, lineHeight: 1.45 }}>
+                {t('Create your workout template to start tracking your fitness journey.')}
+              </div>
             ) : isScheduledRest ? (
               <div style={{ color: 'var(--label-2)', fontSize: 13, marginTop: 10, maxWidth: 520, lineHeight: 1.45 }}>
                 {t('Today is a scheduled recovery day. Rest, hydrate, and allow your muscles to rebuild.')}
@@ -812,8 +836,53 @@ export default function Home() {
 
             {/* Action Button */}
             {todayWorkout ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 22 }}>
+                <button
+                  onClick={() => nav('/nutrition')}
+                  style={{
+                    padding: '12px 24px',
+                    borderRadius: 9999,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    background: 'var(--label)',
+                    color: 'var(--bg)',
+                    fontWeight: 800,
+                    fontSize: 14,
+                    border: '1px solid var(--borders)',
+                    cursor: 'pointer',
+                    boxShadow: 'var(--card-shadow)',
+                    transition: 'transform 0.15s ease, box-shadow 0.15s ease'
+                  }}
+                >
+                  <Icon name="check" size={15} />
+                  <span>{t('View in Health Log')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePromptResetWorkout(todayWorkout)}
+                  style={{
+                    padding: '12px 20px',
+                    borderRadius: 9999,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: 'rgba(239, 68, 68, 0.10)',
+                    color: '#EF4444',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    border: '1px solid rgba(239, 68, 68, 0.28)',
+                    cursor: 'pointer',
+                    transition: 'background 0.15s ease, border-color 0.15s ease'
+                  }}
+                >
+                  <Icon name="reset" size={14} />
+                  <span>{t('Reset Completed Workout')}</span>
+                </button>
+              </div>
+            ) : S?.active ? (
               <button
-                onClick={() => nav('/nutrition')}
+                onClick={() => nav('/workout')}
                 style={{
                   marginTop: 22,
                   padding: '12px 24px',
@@ -831,8 +900,8 @@ export default function Home() {
                   transition: 'transform 0.15s ease, box-shadow 0.15s ease'
                 }}
               >
-                <Icon name="check" size={15} />
-                <span>{t('View in Health Log')}</span>
+                <span>{t('Resume Workout')}</span>
+                <Icon name="arrowRight" size={15} />
               </button>
             ) : !hasTemplates ? (
               <button
@@ -857,30 +926,6 @@ export default function Home() {
                 <span>{t('Create Template')}</span>
                 <Icon name="plus" size={15} />
               </button>
-            ) : S?.active ? (
-              <button
-                onClick={() => nav('/workout')}
-                style={{
-                  marginTop: 22,
-                  padding: '12px 24px',
-                  borderRadius: 9999,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  background: 'var(--label)',
-                  color: 'var(--bg)',
-                  fontWeight: 800,
-                  fontSize: 14,
-                  border: '1px solid var(--borders)',
-                  cursor: 'pointer',
-                  boxShadow: 'var(--card-shadow)',
-                  transition: 'transform 0.15s ease, box-shadow 0.15s ease'
-                }}
-              >
-                <span>{t('Resume Workout')}</span>
-                <Icon name="arrowRight" size={15} />
-              </button>
-            
             ) : scheduledTemplate ? (
               <button
                 onClick={handleStartTodayWorkout}
