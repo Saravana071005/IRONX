@@ -48,6 +48,9 @@ export default function WeeklyPlanner() {
   const [fixedSchedule, setFixedSchedule] = useState(() => getWeeklySchedule(S))
   const [isDirty, setIsDirty] = useState(false)
 
+  // Week offset for multi-week navigation: 0 = current week, 1 = next week, etc.
+  const [weekOffset, setWeekOffset] = useState(0)
+
   // Modal states for Sequence Manager
   const [showAddGroupModal, setShowAddGroupModal] = useState(false)
   const [newGroupName, setNewGroupName] = useState('')
@@ -64,16 +67,35 @@ export default function WeeklyPlanner() {
   // Current dates for week (Monday through Sunday)
   const today = useMemo(() => new Date(), [])
   const todayStr = useMemo(() => todayISO(), [])
-  const monday = useMemo(() => {
+  const currentMonday = useMemo(() => {
     const d = new Date(today)
     d.setDate(today.getDate() - ((today.getDay() + 6) % 7))
+    d.setHours(0, 0, 0, 0)
     return d
   }, [today])
 
+  const displayedMonday = useMemo(() => {
+    const d = new Date(currentMonday)
+    d.setDate(currentMonday.getDate() + (weekOffset * 7))
+    return d
+  }, [currentMonday, weekOffset])
+
+  const displayedSunday = useMemo(() => {
+    const d = new Date(displayedMonday)
+    d.setDate(displayedMonday.getDate() + 6)
+    return d
+  }, [displayedMonday])
+
+  const weekRangeText = useMemo(() => {
+    const startStr = displayedMonday.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' })
+    const endStr = displayedSunday.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric', year: 'numeric' })
+    return `${startStr} – ${endStr}`
+  }, [displayedMonday, displayedSunday])
+
   // Resolved 7-day schedule array using active scheduling engine
   const weekDays = useMemo(() => {
-    return getResolvedWeekSchedule(S, monday)
-  }, [S, monday, cfg, fixedSchedule])
+    return getResolvedWeekSchedule(S, displayedMonday)
+  }, [S, displayedMonday, cfg, fixedSchedule])
 
   // Summary statistics
   const summary = useMemo(() => {
@@ -108,6 +130,23 @@ export default function WeeklyPlanner() {
     toast(policy === MISSED_WORKOUT_POLICIES.SHIFT_REMAINING
       ? t('Missed workouts will shift to next training day')
       : t('Fixed schedule will be preserved on missed days'))
+  }
+
+  const handleRestDayChange = (newRestDay) => {
+    const dayNum = parseInt(newRestDay, 10)
+    saveScheduleConfig(update, { restDays: [dayNum] })
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+    toast(t('Weekly rest day set to {0}', t(dayNames[dayNum])))
+  }
+
+  const handleReschedule = (day) => {
+    // Reschedule workout to next available training day
+    markWorkoutStatus(update, day.iso, WORKOUT_STATUSES.RESCHEDULED, {
+      workoutName: day.name,
+      reason: 'Rescheduled by user'
+    })
+    toast(t('Workout on {0} marked Rescheduled', day.weekdayName))
+    setSelectedDayForStatus(null)
   }
 
   const handleDayFixedTemplateChange = (dayNum, templateId) => {
@@ -396,6 +435,41 @@ export default function WeeklyPlanner() {
             </div>
           </div>
         )}
+
+        {/* Weekly Rest Day Selector (Module 6: Configurable Rest Day) */}
+        <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--borders)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--label)' }}>
+              {t('Weekly Rest Day')}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--label-2)', marginTop: 2 }}>
+              {t('The 4-group sequence rolls continuously across the other 6 training days.')}
+            </div>
+          </div>
+          <select
+            className="input"
+            value={cfg.restDays[0] !== undefined ? cfg.restDays[0] : 0}
+            onChange={e => handleRestDayChange(e.target.value)}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 600,
+              background: 'var(--surface-3)',
+              color: 'var(--label)',
+              border: '1px solid var(--borders)',
+              minWidth: 150
+            }}
+          >
+            <option value="0">{t('Sunday (Default)')}</option>
+            <option value="1">{t('Monday')}</option>
+            <option value="2">{t('Tuesday')}</option>
+            <option value="3">{t('Wednesday')}</option>
+            <option value="4">{t('Thursday')}</option>
+            <option value="5">{t('Friday')}</option>
+            <option value="6">{t('Saturday')}</option>
+          </select>
+        </div>
       </div>
 
       {/* Flexible Mode: Sequence Manager Card */}
@@ -533,6 +607,100 @@ export default function WeeklyPlanner() {
           </div>
         </div>
       )}
+
+      {/* Multi-Week Navigation Toolbar (Module 3: Week selector & Range controls) */}
+      <div
+        className="card"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '12px 18px',
+          marginBottom: 16,
+          borderRadius: 16,
+          background: 'var(--surface-2)',
+          border: '1px solid var(--borders)',
+          flexWrap: 'wrap',
+          gap: 12
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => setWeekOffset(o => o - 1)}
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--borders)',
+              color: 'var(--label)',
+              borderRadius: 10,
+              padding: '6px 12px',
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
+          >
+            ‹ {t('Previous Week')}
+          </button>
+
+          {weekOffset !== 0 && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setWeekOffset(0)}
+              style={{
+                background: 'var(--label)',
+                color: 'var(--bg)',
+                border: 'none',
+                borderRadius: 10,
+                padding: '6px 12px',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              {t('Current Week')}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => setWeekOffset(o => o + 1)}
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--borders)',
+              color: 'var(--label)',
+              borderRadius: 10,
+              padding: '6px 12px',
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
+          >
+            {t('Next Week')} ›
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--label)' }}>
+            {t('Week of {0}', weekRangeText)}
+          </span>
+          {weekOffset === 0 ? (
+            <span style={{ fontSize: 11, fontWeight: 800, padding: '2px 8px', borderRadius: 9999, background: 'var(--surface-3)', color: 'var(--label)', border: '1px solid var(--borders)' }}>
+              {t('THIS WEEK')}
+            </span>
+          ) : weekOffset > 0 ? (
+            <span style={{ fontSize: 11, fontWeight: 800, padding: '2px 8px', borderRadius: 9999, background: 'var(--surface-3)', color: 'var(--label-2)' }}>
+              +{weekOffset} {t('WEEKS')}
+            </span>
+          ) : (
+            <span style={{ fontSize: 11, fontWeight: 800, padding: '2px 8px', borderRadius: 9999, background: 'var(--surface-3)', color: 'var(--label-2)' }}>
+              {weekOffset} {t('WEEKS')}
+            </span>
+          )}
+        </div>
+      </div>
 
       {/* Top Weekly Summary Bar */}
       <div
@@ -965,6 +1133,22 @@ export default function WeeklyPlanner() {
                 }}
               >
                 ⏭️ {t('Skip Workout (Advance sequence without logging)')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReschedule(selectedDayForStatus)}
+                style={{
+                  padding: '12px 16px',
+                  borderRadius: 12,
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--borders)',
+                  color: 'var(--label)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  fontWeight: 600
+                }}
+              >
+                🔄 {t('Reschedule Workout (Move to next session)')}
               </button>
             </div>
           </div>

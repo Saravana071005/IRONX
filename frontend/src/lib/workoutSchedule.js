@@ -50,6 +50,7 @@ export const CONFIGURABLE_MUSCLE_GROUPS = [
 ]
 
 export const PRESET_WORKOUT_GROUPS = [
+  { id: 'grp_shoulder', name: 'Shoulder', muscleGroups: ['Shoulder'], emoji: 'dumbbell' },
   { id: 'grp_shoulders', name: 'Shoulders', muscleGroups: ['Shoulders'], emoji: 'dumbbell' },
   { id: 'grp_chest', name: 'Chest', muscleGroups: ['Chest'], emoji: 'dumbbell' },
   { id: 'grp_triceps', name: 'Triceps', muscleGroups: ['Triceps'], emoji: 'dumbbell' },
@@ -66,10 +67,10 @@ export const PRESET_WORKOUT_GROUPS = [
 ]
 
 export const DEFAULT_ROTATION_SEQUENCE = [
-  { id: 'seq_sh', name: 'Shoulders', category: 'Shoulders', muscleGroups: ['Shoulders'], templateId: null },
-  { id: 'seq_ch', name: 'Chest', category: 'Chest', muscleGroups: ['Chest'], templateId: null },
+  { id: 'seq_sh', name: 'Shoulder', category: 'Shoulder', muscleGroups: ['Shoulder'], templateId: null },
+  { id: 'seq_ct', name: 'Chest + Triceps', category: 'Chest + Triceps', muscleGroups: ['Chest', 'Triceps'], templateId: null },
   { id: 'seq_bb', name: 'Back + Biceps', category: 'Back + Biceps', muscleGroups: ['Back', 'Biceps'], templateId: null },
-  { id: 'seq_leg', name: 'Legs', category: 'Legs', muscleGroups: ['Legs'], templateId: null }
+  { id: 'seq_la', name: 'Legs + Abs', category: 'Legs + Abs', muscleGroups: ['Legs', 'Abs'], templateId: null }
 ]
 
 export const DEFAULT_SCHEDULE_CONFIG = {
@@ -79,6 +80,7 @@ export const DEFAULT_SCHEDULE_CONFIG = {
   trainingDaysPerWeek: 6,
   rotationSequence: DEFAULT_ROTATION_SEQUENCE,
   cursor: 0,
+  startDate: null,
   lastAdvancedAt: null,
   lastCompletedWorkoutId: null,
   statusOverrides: {} // { [isoDate]: { status, reason, workoutId, rescheduledTo, timestamp } }
@@ -107,7 +109,7 @@ export function getScheduleConfig(S) {
     : 0
 
   const mode = cfg.mode
-    ? (cfg.mode === SCHEDULE_MODES.FLEXIBLE_ROTATION ? SCHEDULE_MODES.FLEXIBLE_ROTATION : SCHEDULE_MODES.FIXED_WEEKLY)
+    ? (cfg.mode === SCHEDULE_MODES.FIXED_WEEKLY ? SCHEDULE_MODES.FIXED_WEEKLY : SCHEDULE_MODES.FLEXIBLE_ROTATION)
     : SCHEDULE_MODES.FIXED_WEEKLY
 
   return {
@@ -119,6 +121,7 @@ export function getScheduleConfig(S) {
     trainingDaysPerWeek: Number(cfg.trainingDaysPerWeek) || 6,
     rotationSequence: sequence,
     cursor,
+    startDate: cfg.startDate || null,
     lastAdvancedAt: cfg.lastAdvancedAt || null,
     lastCompletedWorkoutId: cfg.lastCompletedWorkoutId || null,
     statusOverrides: cfg.statusOverrides && typeof cfg.statusOverrides === 'object' ? cfg.statusOverrides : {}
@@ -170,16 +173,38 @@ export function resolveTemplateForGroup(S, templateId, groupName = '') {
 
   const templates = getUserTemplates(S)
   if (groupName) {
-    const norm = groupName.trim().toLowerCase()
-    const matched = templates.find(t => t && (t.name || '').trim().toLowerCase() === norm)
+    const norm = groupName.trim().toLowerCase().replace(/\s+/g, ' ')
+    const singularNorm = norm.replace(/shoulders/g, 'shoulder')
+    const keyNorm = norm.replace(/\s*\+\s*/g, '_')
+    const singularKeyNorm = singularNorm.replace(/\s*\+\s*/g, '_')
+
+    const matched = templates.find(t => {
+      if (!t) return false
+      const tName = (t.name || '').trim().toLowerCase().replace(/\s+/g, ' ')
+      const tSingular = tName.replace(/shoulders/g, 'shoulder')
+      return tName === norm || tSingular === singularNorm || tName === singularNorm
+    })
     if (matched) return matched
 
     if (DEFAULT_WORKOUT_TEMPLATES) {
       for (const [key, defTpl] of Object.entries(DEFAULT_WORKOUT_TEMPLATES)) {
         if (!defTpl) continue
-        const tplName = (defTpl.name || '').toLowerCase()
-        const tplCat = (defTpl.category || '').toLowerCase()
-        if (tplName === norm || tplCat === norm || norm.includes(tplName) || tplName.includes(norm)) {
+        const tplName = (defTpl.name || '').toLowerCase().replace(/\s+/g, ' ')
+        const tplSingular = tplName.replace(/shoulders/g, 'shoulder')
+        const tplCat = (defTpl.category || '').toLowerCase().replace(/\s+/g, ' ')
+        const tplCatSingular = tplCat.replace(/shoulders/g, 'shoulder')
+        const kLow = key.toLowerCase()
+
+        if (
+          tplName === norm ||
+          tplSingular === singularNorm ||
+          tplCat === norm ||
+          tplCatSingular === singularNorm ||
+          kLow === keyNorm ||
+          kLow === singularKeyNorm ||
+          (norm.includes('abs') && kLow === 'legs_abs') ||
+          (norm.includes('legs') && (kLow === 'legs_abs' || kLow === 'legs_core'))
+        ) {
           return defTpl
         }
       }
@@ -639,12 +664,14 @@ export function setMissedWorkoutPolicy(update, policy) {
 
 /**
  * Returns full 7-day schedule array (Monday through Sunday) for the given reference date.
+ * Projects continuous rolling workout rotation across calendar weeks without resetting on Monday.
  */
 export function getResolvedWeekSchedule(S, referenceDate = new Date()) {
   const { d } = resolveDateDetails(referenceDate)
-  // Compute Monday of the current week
+  // Compute Monday of the referenced week
   const monday = new Date(d)
   monday.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  monday.setHours(0, 0, 0, 0)
 
   const weekdays = [
     { dayNum: 1, name: 'Monday' },
@@ -657,16 +684,197 @@ export function getResolvedWeekSchedule(S, referenceDate = new Date()) {
   ]
 
   const todayIso = todayISO()
+  const cfg = getScheduleConfig(S)
+  const restDays = Array.isArray(cfg.restDays) ? cfg.restDays : [0]
+  const seq = Array.isArray(cfg.rotationSequence) && cfg.rotationSequence.length > 0
+    ? cfg.rotationSequence
+    : DEFAULT_ROTATION_SEQUENCE
+
+  // 1. Fixed Weekly Schedule mode
+  if (cfg.mode === SCHEDULE_MODES.FIXED_WEEKLY) {
+    return weekdays.map(({ dayNum, name }, idx) => {
+      const dayDate = new Date(monday)
+      dayDate.setDate(monday.getDate() + idx)
+      const dayIso = isoOf(dayDate)
+      const resolved = getTodayScheduledWorkout(S, dayDate)
+      return {
+        dayNum,
+        weekdayName: name,
+        date: dayDate,
+        iso: dayIso,
+        isToday: dayIso === todayIso,
+        isPast: dayIso < todayIso,
+        isFuture: dayIso > todayIso,
+        ...resolved
+      }
+    })
+  }
+
+  // 2. Flexible Rolling Workout Rotation: Continuous multi-week sequence projection
+  const baseMondayIso = cfg.startDate || '2026-11-16'
+  const baseMonday = new Date(baseMondayIso.includes('T') ? baseMondayIso : baseMondayIso + 'T00:00:00')
+  baseMonday.setHours(0, 0, 0, 0)
+
+  const trainingDaysPerWeek = Math.max(1, 7 - restDays.length)
+  const weekDiff = Math.round((monday.getTime() - baseMonday.getTime()) / (7 * 24 * 60 * 60 * 1000))
 
   return weekdays.map(({ dayNum, name }, idx) => {
     const dayDate = new Date(monday)
     dayDate.setDate(monday.getDate() + idx)
+    dayDate.setHours(0, 0, 0, 0)
     const dayIso = isoOf(dayDate)
-    const resolved = getTodayScheduledWorkout(S, dayDate)
 
     const isToday = dayIso === todayIso
     const isPast = dayIso < todayIso
     const isFuture = dayIso > todayIso
+
+    // A. Explicit Rest Day
+    if (restDays.includes(dayNum)) {
+      return {
+        dayNum,
+        weekdayName: name,
+        date: dayDate,
+        iso: dayIso,
+        isToday,
+        isPast,
+        isFuture,
+        isRest: true,
+        isUnscheduled: false,
+        isMissed: false,
+        isCompleted: false,
+        status: WORKOUT_STATUSES.REST,
+        name: 'Rest Day',
+        template: null,
+        templateId: 'rest',
+        mode: cfg.mode
+      }
+    }
+
+    // B. Completed workout history
+    const completedWorkout = findCompletedWorkoutOnDate(S?.workouts, dayIso)
+    if (completedWorkout) {
+      const tpl = resolveTemplateForGroup(S, completedWorkout.templateId, completedWorkout.name)
+      return {
+        dayNum,
+        weekdayName: name,
+        date: dayDate,
+        iso: dayIso,
+        isToday,
+        isPast,
+        isFuture,
+        isRest: false,
+        isUnscheduled: false,
+        isMissed: false,
+        isCompleted: true,
+        status: WORKOUT_STATUSES.COMPLETED,
+        name: completedWorkout.name || 'Completed Workout',
+        category: tpl?.category || completedWorkout.name || 'Strength',
+        muscleGroups: tpl?.muscleGroups || [completedWorkout.name || 'General'],
+        template: tpl,
+        templateId: completedWorkout.templateId || null,
+        workout: completedWorkout,
+        mode: cfg.mode
+      }
+    }
+
+    // C. Status override for this day
+    const override = cfg.statusOverrides[dayIso]
+    if (override) {
+      if (override.status === WORKOUT_STATUSES.REST) {
+        return {
+          dayNum,
+          weekdayName: name,
+          date: dayDate,
+          iso: dayIso,
+          isToday,
+          isPast,
+          isFuture,
+          isRest: true,
+          isUnscheduled: false,
+          isMissed: false,
+          isCompleted: false,
+          status: WORKOUT_STATUSES.REST,
+          name: 'Rest Day',
+          template: null,
+          templateId: 'rest',
+          mode: cfg.mode
+        }
+      }
+      if (override.status === WORKOUT_STATUSES.MISSED) {
+        const tpl = resolveTemplateForGroup(S, override.templateId, override.workoutName)
+        return {
+          dayNum,
+          weekdayName: name,
+          date: dayDate,
+          iso: dayIso,
+          isToday,
+          isPast,
+          isFuture,
+          isRest: false,
+          isUnscheduled: false,
+          isMissed: true,
+          isCompleted: false,
+          status: WORKOUT_STATUSES.MISSED,
+          name: override.workoutName || 'Missed Workout',
+          category: tpl?.category || override.workoutName || 'Strength',
+          muscleGroups: tpl?.muscleGroups || [override.workoutName || 'General'],
+          template: tpl,
+          templateId: override.templateId || null,
+          mode: cfg.mode
+        }
+      }
+      if (override.status === WORKOUT_STATUSES.SKIPPED) {
+        return {
+          dayNum,
+          weekdayName: name,
+          date: dayDate,
+          iso: dayIso,
+          isToday,
+          isPast,
+          isFuture,
+          isRest: false,
+          isUnscheduled: false,
+          isMissed: false,
+          isCompleted: false,
+          status: WORKOUT_STATUSES.SKIPPED,
+          name: override.workoutName || 'Skipped Workout',
+          template: null,
+          templateId: null,
+          mode: cfg.mode
+        }
+      }
+    }
+
+    // D. Flexible Rotation continuous sequence computation
+    let trainingDayInWeek = 0
+    for (let d = 0; d < idx; d++) {
+      if (!restDays.includes(weekdays[d].dayNum)) {
+        trainingDayInWeek++
+      }
+    }
+
+    let missedCount = 0
+    if (baseMonday < dayDate) {
+      const curD = new Date(baseMonday)
+      while (curD < dayDate) {
+        const curIso = isoOf(curD)
+        const curDayNum = curD.getDay()
+        if (!restDays.includes(curDayNum)) {
+          const comp = findCompletedWorkoutOnDate(S?.workouts, curIso)
+          const ov = cfg.statusOverrides[curIso]
+          if (!comp && ov?.status === WORKOUT_STATUSES.MISSED) {
+            missedCount++
+          }
+        }
+        curD.setDate(curD.getDate() + 1)
+      }
+    }
+
+    const nominalDay = weekDiff * trainingDaysPerWeek + trainingDayInWeek
+    const effectiveDay = nominalDay - missedCount
+    const groupIndex = ((effectiveDay % seq.length) + seq.length) % seq.length
+    const activeItem = seq[groupIndex]
+    const tpl = resolveTemplateForGroup(S, activeItem.templateId, activeItem.name)
 
     return {
       dayNum,
@@ -676,7 +884,19 @@ export function getResolvedWeekSchedule(S, referenceDate = new Date()) {
       isToday,
       isPast,
       isFuture,
-      ...resolved
+      isRest: false,
+      isUnscheduled: false,
+      isMissed: isPast,
+      isCompleted: false,
+      status: isPast ? WORKOUT_STATUSES.MISSED : WORKOUT_STATUSES.PENDING,
+      name: activeItem.name,
+      category: activeItem.category,
+      muscleGroups: activeItem.muscleGroups,
+      template: tpl,
+      templateId: activeItem.templateId || tpl?.id || null,
+      sequenceIndex: groupIndex,
+      sequenceTotal: seq.length,
+      mode: cfg.mode
     }
   })
 }

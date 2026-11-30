@@ -385,6 +385,15 @@ export const useStore = create((set, get) => {
         }
         s.active = freshActive
 
+        // Roll back flexible rotation cursor if this workout was the one that advanced it
+        if (s.scheduleConfig && s.scheduleConfig.lastCompletedWorkoutId === workoutId) {
+          const seq = s.scheduleConfig.rotationSequence || []
+          if (seq.length > 0) {
+            s.scheduleConfig.cursor = (s.scheduleConfig.cursor - 1 + seq.length) % seq.length
+          }
+          s.scheduleConfig.lastCompletedWorkoutId = null
+        }
+
         // Recalculate PRs exclusively from remaining valid workouts
         const validWorkouts = (s.workouts || []).filter(w => w && !w.resetStatus && !w.archived && w.completed !== false)
         const { vault } = detectPersonalRecords(validWorkouts, [])

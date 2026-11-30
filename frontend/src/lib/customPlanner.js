@@ -83,6 +83,21 @@ export const DEFAULT_WORKOUT_TEMPLATES = {
       { id: 'lib_bi_hammer_curl', name: 'Hammer Curl', sets: 3, reps: 12, weight: 0, rest: 60 }
     ]
   },
+  legs_abs: {
+    id: 'legs_abs',
+    name: 'Legs + Abs',
+    category: 'Legs + Abs',
+    type: 'strength',
+    emoji: 'dumbbell',
+    exercises: [
+      { id: 'lib_leg_squat_single', name: 'Squat', sets: 4, reps: 10, weight: 0, rest: 120 },
+      { id: 'lib_leg_press', name: 'Leg Press', sets: 3, reps: 12, weight: 0, rest: 90 },
+      { id: 'lib_leg_curl', name: 'Leg Curl', sets: 3, reps: 15, weight: 0, rest: 60 },
+      { id: 'lib_leg_calf_raise_single', name: 'Calf Raise', sets: 4, reps: 15, weight: 0, rest: 60 },
+      { id: 'lib_core_plank', name: 'Plank', sets: 3, reps: 60, weight: 0, rest: 60, type: 'timed' },
+      { id: 'lib_core_leg_raise_single', name: 'Leg Raise', sets: 3, reps: 15, weight: 0, rest: 45 }
+    ]
+  },
   legs_core: {
     id: 'legs_core',
     name: 'Legs + Core',

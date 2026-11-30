@@ -31,10 +31,10 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     mockState = JSON.parse(JSON.stringify(DEF))
     mockState.user = { id: 'test_lifter_01', name: 'Alex Lift', email: 'alex@example.com' }
     mockState.workoutTemplates = [
-      { id: 'tpl_sh', name: 'Shoulders', exercises: [{ id: 'ex_1', name: 'Overhead Press', sets: 4, reps: 10, weight: 60 }] },
-      { id: 'tpl_ch', name: 'Chest', exercises: [{ id: 'ex_2', name: 'Bench Press', sets: 4, reps: 8, weight: 80 }] },
+      { id: 'tpl_sh', name: 'Shoulder', exercises: [{ id: 'ex_1', name: 'Dumbbell Shoulder Press', sets: 4, reps: 10, weight: 60 }] },
+      { id: 'tpl_ct', name: 'Chest + Triceps', exercises: [{ id: 'ex_2', name: 'Bench Press', sets: 4, reps: 8, weight: 80 }] },
       { id: 'tpl_bb', name: 'Back + Biceps', exercises: [{ id: 'ex_3', name: 'Lat Pulldown', sets: 4, reps: 12, weight: 70 }] },
-      { id: 'tpl_leg', name: 'Legs', exercises: [{ id: 'ex_4', name: 'Squat', sets: 4, reps: 8, weight: 100 }] },
+      { id: 'tpl_la', name: 'Legs + Abs', exercises: [{ id: 'ex_4', name: 'Squat', sets: 4, reps: 8, weight: 100 }] },
       { id: 'tpl_abs', name: 'Core / Abs', exercises: [{ id: 'ex_5', name: 'Plank', sets: 3, reps: 60, weight: 0 }] }
     ]
     mockState.workouts = []
@@ -42,11 +42,12 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
       mode: SCHEDULE_MODES.FLEXIBLE_ROTATION,
       missedWorkoutPolicy: MISSED_WORKOUT_POLICIES.KEEP_FIXED,
       restDays: [0], // Sunday is rest
+      startDate: '2026-11-16',
       rotationSequence: [
-        { id: 'seq_1', name: 'Shoulders', muscleGroups: ['Shoulders'], templateId: 'tpl_sh' },
-        { id: 'seq_2', name: 'Chest', muscleGroups: ['Chest'], templateId: 'tpl_ch' },
-        { id: 'seq_3', name: 'Back + Biceps', muscleGroups: ['Back', 'Biceps'], templateId: 'tpl_bb' },
-        { id: 'seq_4', name: 'Legs', muscleGroups: ['Legs'], templateId: 'tpl_leg' }
+        { id: 'seq_1', name: 'Shoulder', category: 'Shoulder', muscleGroups: ['Shoulder'], templateId: 'tpl_sh' },
+        { id: 'seq_2', name: 'Chest + Triceps', category: 'Chest + Triceps', muscleGroups: ['Chest', 'Triceps'], templateId: 'tpl_ct' },
+        { id: 'seq_3', name: 'Back + Biceps', category: 'Back + Biceps', muscleGroups: ['Back', 'Biceps'], templateId: 'tpl_bb' },
+        { id: 'seq_4', name: 'Legs + Abs', category: 'Legs + Abs', muscleGroups: ['Legs', 'Abs'], templateId: 'tpl_la' }
       ],
       cursor: 0,
       lastAdvancedAt: null,
@@ -57,8 +58,66 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     useUI.setState({ sheets: [], toastMsg: '' })
   })
 
-  // ==================== TEST A: ROLLING SEQUENCE ====================
-  it('Test A: Rolling sequence continues seamlessly across week boundaries without resetting on Monday', () => {
+  // ==================== TEST A1: MULTI-WEEK CONTINUOUS SCHEDULE ====================
+  it('Test A1: Exact continuous schedule projection across Weeks 1, 2, and 3 without restarting on Monday', () => {
+    const s = useStore.getState().S
+
+    // --- Week 1 (Monday Nov 16 to Sunday Nov 22, 2026) ---
+    const week1 = getResolvedWeekSchedule(s, '2026-11-16')
+    expect(week1).toHaveLength(7)
+    expect(week1[0].name).toBe('Shoulder')
+    expect(week1[0].sequenceIndex).toBe(0)
+    expect(week1[1].name).toBe('Chest + Triceps')
+    expect(week1[1].sequenceIndex).toBe(1)
+    expect(week1[2].name).toBe('Back + Biceps')
+    expect(week1[2].sequenceIndex).toBe(2)
+    expect(week1[3].name).toBe('Legs + Abs')
+    expect(week1[3].sequenceIndex).toBe(3)
+    expect(week1[4].name).toBe('Shoulder')
+    expect(week1[4].sequenceIndex).toBe(0)
+    expect(week1[5].name).toBe('Chest + Triceps')
+    expect(week1[5].sequenceIndex).toBe(1)
+    expect(week1[6].isRest).toBe(true)
+
+    // --- Week 2 (Monday Nov 23 to Sunday Nov 29, 2026) ---
+    // Monday of Week 2 MUST start with Back + Biceps (index 2)! Never restart at Shoulder!
+    const week2 = getResolvedWeekSchedule(s, '2026-11-23')
+    expect(week2).toHaveLength(7)
+    expect(week2[0].name).toBe('Back + Biceps')
+    expect(week2[0].sequenceIndex).toBe(2)
+    expect(week2[1].name).toBe('Legs + Abs')
+    expect(week2[1].sequenceIndex).toBe(3)
+    expect(week2[2].name).toBe('Shoulder')
+    expect(week2[2].sequenceIndex).toBe(0)
+    expect(week2[3].name).toBe('Chest + Triceps')
+    expect(week2[3].sequenceIndex).toBe(1)
+    expect(week2[4].name).toBe('Back + Biceps')
+    expect(week2[4].sequenceIndex).toBe(2)
+    expect(week2[5].name).toBe('Legs + Abs')
+    expect(week2[5].sequenceIndex).toBe(3)
+    expect(week2[6].isRest).toBe(true)
+
+    // --- Week 3 (Monday Nov 30 to Sunday Dec 06, 2026) ---
+    // Monday of Week 3 rolls back to Shoulder (index 0) naturally by rotation math!
+    const week3 = getResolvedWeekSchedule(s, '2026-11-30')
+    expect(week3).toHaveLength(7)
+    expect(week3[0].name).toBe('Shoulder')
+    expect(week3[0].sequenceIndex).toBe(0)
+    expect(week3[1].name).toBe('Chest + Triceps')
+    expect(week3[1].sequenceIndex).toBe(1)
+    expect(week3[2].name).toBe('Back + Biceps')
+    expect(week3[2].sequenceIndex).toBe(2)
+    expect(week3[3].name).toBe('Legs + Abs')
+    expect(week3[3].sequenceIndex).toBe(3)
+    expect(week3[4].name).toBe('Shoulder')
+    expect(week3[4].sequenceIndex).toBe(0)
+    expect(week3[5].name).toBe('Chest + Triceps')
+    expect(week3[5].sequenceIndex).toBe(1)
+    expect(week3[6].isRest).toBe(true)
+  })
+
+  // ==================== TEST A2: STEP-BY-STEP ROLLING SEQUENCE ====================
+  it('Test A2: Rolling sequence step-by-step cursor progression seamlessly advances across week boundary', () => {
     const update = fn => {
       const s = useStore.getState().S
       fn(s)
@@ -67,16 +126,16 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
 
     // Day 1: Monday - Shoulder (index 0)
     let todayWorkout = getTodayScheduledWorkout(useStore.getState().S, '2026-11-16')
-    expect(todayWorkout.name).toBe('Shoulders')
+    expect(todayWorkout.name).toBe('Shoulder')
     expect(todayWorkout.sequenceIndex).toBe(0)
-    advanceScheduleOnCompletion(update, { id: 'w_mon', name: 'Shoulders' })
+    advanceScheduleOnCompletion(update, { id: 'w_mon', name: 'Shoulder' })
 
-    // Day 2: Tuesday - Chest (index 1)
+    // Day 2: Tuesday - Chest + Triceps (index 1)
     let s = useStore.getState().S
     todayWorkout = getTodayScheduledWorkout(s, '2026-11-17')
-    expect(todayWorkout.name).toBe('Chest')
+    expect(todayWorkout.name).toBe('Chest + Triceps')
     expect(todayWorkout.sequenceIndex).toBe(1)
-    advanceScheduleOnCompletion(update, { id: 'w_tue', name: 'Chest' })
+    advanceScheduleOnCompletion(update, { id: 'w_tue', name: 'Chest + Triceps' })
 
     // Day 3: Wednesday - Back + Biceps (index 2)
     s = useStore.getState().S
@@ -85,26 +144,26 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     expect(todayWorkout.sequenceIndex).toBe(2)
     advanceScheduleOnCompletion(update, { id: 'w_wed', name: 'Back + Biceps' })
 
-    // Day 4: Thursday - Legs (index 3)
+    // Day 4: Thursday - Legs + Abs (index 3)
     s = useStore.getState().S
     todayWorkout = getTodayScheduledWorkout(s, '2026-11-19')
-    expect(todayWorkout.name).toBe('Legs')
+    expect(todayWorkout.name).toBe('Legs + Abs')
     expect(todayWorkout.sequenceIndex).toBe(3)
-    advanceScheduleOnCompletion(update, { id: 'w_thu', name: 'Legs' })
+    advanceScheduleOnCompletion(update, { id: 'w_thu', name: 'Legs + Abs' })
 
-    // Day 5: Friday - Wraps to Shoulders (index 0)
+    // Day 5: Friday - Wraps to Shoulder (index 0)
     s = useStore.getState().S
     todayWorkout = getTodayScheduledWorkout(s, '2026-11-20')
-    expect(todayWorkout.name).toBe('Shoulders')
+    expect(todayWorkout.name).toBe('Shoulder')
     expect(todayWorkout.sequenceIndex).toBe(0)
-    advanceScheduleOnCompletion(update, { id: 'w_fri', name: 'Shoulders' })
+    advanceScheduleOnCompletion(update, { id: 'w_fri', name: 'Shoulder' })
 
-    // Day 6: Saturday - Chest (index 1)
+    // Day 6: Saturday - Chest + Triceps (index 1)
     s = useStore.getState().S
     todayWorkout = getTodayScheduledWorkout(s, '2026-11-21')
-    expect(todayWorkout.name).toBe('Chest')
+    expect(todayWorkout.name).toBe('Chest + Triceps')
     expect(todayWorkout.sequenceIndex).toBe(1)
-    advanceScheduleOnCompletion(update, { id: 'w_sat', name: 'Chest' })
+    advanceScheduleOnCompletion(update, { id: 'w_sat', name: 'Chest + Triceps' })
 
     // Day 7: Sunday - Rest Day (day 0)
     s = useStore.getState().S
@@ -113,7 +172,7 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     expect(s.scheduleConfig.cursor).toBe(2) // Cursor remains at 2 (Back + Biceps)!
 
     // Next Week Day 8: Next Monday - Back + Biceps (index 2)!
-    // CRUCIAL: Must NOT reset back to Shoulders on Monday!
+    // CRUCIAL: Must NOT reset back to Shoulder on Monday!
     const nextMondayWorkout = getTodayScheduledWorkout(s, '2026-11-23')
     expect(nextMondayWorkout.isRest).toBe(false)
     expect(nextMondayWorkout.name).toBe('Back + Biceps')
@@ -121,51 +180,53 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
   })
 
   // ==================== TEST B: MISSED WORKOUT HANDLING ====================
-  it('Test B: Missed workout moves to next available training day without skipping muscle groups', () => {
+  it('Test B: Missed Thursday workout moves to Friday, Saturday becomes Shoulder, Sunday Rest, Mon Week 2 Chest + Triceps', () => {
     const update = fn => {
       const s = useStore.getState().S
       fn(s)
       useStore.setState({ S: { ...s } })
     }
 
-    // Mon: Complete Shoulder -> cursor becomes 1
-    advanceScheduleOnCompletion(update, { id: 'w_mon', name: 'Shoulders' })
-    // Tue: Complete Chest -> cursor becomes 2
-    advanceScheduleOnCompletion(update, { id: 'w_tue', name: 'Chest' })
-    // Wed: Complete Back + Biceps -> cursor becomes 3
-    advanceScheduleOnCompletion(update, { id: 'w_wed', name: 'Back + Biceps' })
+    // Complete Mon, Tue, Wed
+    update(s => {
+      s.workouts = [
+        { id: 'w_mon', d: '2026-11-16', name: 'Shoulder', completed: true },
+        { id: 'w_tue', d: '2026-11-17', name: 'Chest + Triceps', completed: true },
+        { id: 'w_wed', d: '2026-11-18', name: 'Back + Biceps', completed: true }
+      ]
+      s.scheduleConfig.cursor = 3 // due for Legs + Abs
+    })
 
-    // Thursday: Legs missed! (User did not work out or marked Missed)
-    markWorkoutStatus(update, '2026-11-19', WORKOUT_STATUSES.MISSED, { workoutName: 'Legs' })
+    // On Thursday (2026-11-19), user does NOT work out (marks Missed)
+    markWorkoutStatus(update, '2026-11-19', WORKOUT_STATUSES.MISSED, { workoutName: 'Legs + Abs' })
     let s = useStore.getState().S
-    // Cursor MUST remain at 3 (Legs)
+
+    // Invariant: Cursor must NOT advance on missed workout!
     expect(s.scheduleConfig.cursor).toBe(3)
 
-    // Friday: Open planner -> Legs remains the next pending workout!
-    const fridayWorkout = getTodayScheduledWorkout(s, '2026-11-20')
-    expect(fridayWorkout.name).toBe('Legs')
-    expect(fridayWorkout.sequenceIndex).toBe(3)
+    // Inspect Week 1 resolved schedule
+    const week1 = getResolvedWeekSchedule(s, '2026-11-16')
+    // Thursday was missed
+    expect(week1[3].isMissed).toBe(true)
+    expect(week1[3].name).toBe('Legs + Abs')
 
-    // Complete Legs on Friday
-    advanceScheduleOnCompletion(update, { id: 'w_fri_legs', name: 'Legs' })
-    s = useStore.getState().S
-    expect(s.scheduleConfig.cursor).toBe(0) // advances to Shoulders (0)
+    // Friday must NOT display Shoulder; Friday must display Legs + Abs (the missed workout)
+    expect(week1[4].name).toBe('Legs + Abs')
+    expect(week1[4].sequenceIndex).toBe(3)
 
-    // Saturday: Shoulders
-    const saturdayWorkout = getTodayScheduledWorkout(s, '2026-11-21')
-    expect(saturdayWorkout.name).toBe('Shoulders')
-    expect(saturdayWorkout.sequenceIndex).toBe(0)
-    advanceScheduleOnCompletion(update, { id: 'w_sat_sh', name: 'Shoulders' })
+    // Saturday must display Shoulder
+    expect(week1[5].name).toBe('Shoulder')
+    expect(week1[5].sequenceIndex).toBe(0)
 
-    // Sunday: Rest Day
-    s = useStore.getState().S
-    const sundayRes = getTodayScheduledWorkout(s, '2026-11-22')
-    expect(sundayRes.isRest).toBe(true)
+    // Sunday remains Rest Day
+    expect(week1[6].isRest).toBe(true)
 
-    // Next Monday: Chest
-    const nextMonRes = getTodayScheduledWorkout(s, '2026-11-23')
-    expect(nextMonRes.name).toBe('Chest')
-    expect(nextMonRes.sequenceIndex).toBe(1)
+    // Monday of Week 2 must display Chest + Triceps!
+    const week2 = getResolvedWeekSchedule(s, '2026-11-23')
+    expect(week2[0].name).toBe('Chest + Triceps')
+    expect(week2[0].sequenceIndex).toBe(1)
+    expect(week2[1].name).toBe('Back + Biceps')
+    expect(week2[1].sequenceIndex).toBe(2)
   })
 
   // ==================== TEST C: FIXED WEEKLY SCHEDULE ====================
@@ -182,16 +243,14 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
       missedWorkoutPolicy: MISSED_WORKOUT_POLICIES.KEEP_FIXED
     })
 
-    // Assign specific templates:
-    // Monday (1): Shoulders, Tuesday (2): Chest, Wednesday (3): Back+Biceps, Thursday (4): Legs, Friday (5): Shoulders, Saturday (6): Chest, Sunday (0): Rest
     update(s => {
       s.weeklySchedule = {
         1: 'tpl_sh',
-        2: 'tpl_ch',
+        2: 'tpl_ct',
         3: 'tpl_bb',
-        4: 'tpl_leg',
+        4: 'tpl_la',
         5: 'tpl_sh',
-        6: 'tpl_ch',
+        6: 'tpl_ct',
         0: 'rest'
       }
     })
@@ -201,7 +260,7 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
 
     const monRes = getTodayScheduledWorkout(s, '2026-11-16')
     expect(monRes.templateId).toBe('tpl_sh')
-    expect(monRes.name).toBe('Shoulders')
+    expect(monRes.name).toBe('Shoulder')
 
     const wedRes = getTodayScheduledWorkout(s, '2026-11-18')
     expect(wedRes.templateId).toBe('tpl_bb')
@@ -225,27 +284,26 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     update(s => {
       s.weeklySchedule = {
         1: 'tpl_sh',
-        2: 'tpl_ch',
+        2: 'tpl_ct',
         3: 'tpl_bb',
-        4: 'tpl_leg',
+        4: 'tpl_la',
         5: 'tpl_sh',
-        6: 'tpl_ch',
+        6: 'tpl_ct',
         0: 'rest'
       }
-      // Lifter completed Mon, Tue, Wed
       s.workouts = [
         { id: 'w1', d: '2026-11-16', completed: true },
         { id: 'w2', d: '2026-11-17', completed: true },
         { id: 'w3', d: '2026-11-18', completed: true }
       ]
-      // Thursday (2026-11-19) was missed!
+      // Thursday (2026-11-19) was missed
     })
 
     const s = useStore.getState().S
-    // Friday (2026-11-20): Under shift_remaining, Thursday's missed Legs moves to Friday
+    // Friday (2026-11-20): Under shift_remaining, Thursday's missed Legs+Abs moves to Friday
     const fridayShifted = getTodayScheduledWorkout(s, '2026-11-20')
-    expect(fridayShifted.templateId).toBe('tpl_leg')
-    expect(fridayShifted.name).toBe('Legs')
+    expect(fridayShifted.templateId).toBe('tpl_la')
+    expect(fridayShifted.name).toBe('Legs + Abs')
 
     // Original recurring weeklySchedule must NOT be overwritten!
     expect(s.weeklySchedule[5]).toBe('tpl_sh')
@@ -259,14 +317,14 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
       useStore.setState({ S: { ...s } })
     }
 
-    // Complete Shoulders (w_first)
-    advanceScheduleOnCompletion(update, { id: 'w_first', name: 'Shoulders' })
+    // Complete Shoulder (w_first)
+    advanceScheduleOnCompletion(update, { id: 'w_first', name: 'Shoulder' })
     let s = useStore.getState().S
     expect(s.scheduleConfig.cursor).toBe(1)
     expect(s.scheduleConfig.lastCompletedWorkoutId).toBe('w_first')
 
     // If the same workout session completes again or page re-renders:
-    advanceScheduleOnCompletion(update, { id: 'w_first', name: 'Shoulders' })
+    advanceScheduleOnCompletion(update, { id: 'w_first', name: 'Shoulder' })
     s = useStore.getState().S
     // Cursor must NOT increment again!
     expect(s.scheduleConfig.cursor).toBe(1)
@@ -277,7 +335,7 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
 
     useStore.setState({ S: restored })
     const restoredWorkout = getTodayScheduledWorkout(useStore.getState().S, '2026-11-17')
-    expect(restoredWorkout.name).toBe('Chest')
+    expect(restoredWorkout.name).toBe('Chest + Triceps')
     expect(restoredWorkout.sequenceIndex).toBe(1)
   })
 
@@ -301,8 +359,50 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     expect(useStore.getState().S.scheduleConfig.statusOverrides['2026-11-16'].status).toBe(WORKOUT_STATUSES.SKIPPED)
   })
 
-  // ==================== TEST G: SEQUENCE MANIPULATION ====================
-  it('Test G: Adding and removing custom workout groups adapts rotation sequence length dynamically', () => {
+  // ==================== TEST G: CONFIGURABLE REST DAY ====================
+  it('Test G: Configurable rest day (Wednesday rest) rolls continuously across 6 training days without interruption', () => {
+    const update = fn => {
+      const s = useStore.getState().S
+      fn(s)
+      useStore.setState({ S: { ...s } })
+    }
+
+    // Configure Wednesday (day 3) as the weekly rest day
+    saveScheduleConfig(update, { restDays: [3], startDate: '2026-11-16' })
+    const s = useStore.getState().S
+
+    const week1 = getResolvedWeekSchedule(s, '2026-11-16')
+    // Monday (0) -> Shoulder
+    expect(week1[0].name).toBe('Shoulder')
+    expect(week1[0].sequenceIndex).toBe(0)
+
+    // Tuesday (1) -> Chest + Triceps
+    expect(week1[1].name).toBe('Chest + Triceps')
+    expect(week1[1].sequenceIndex).toBe(1)
+
+    // Wednesday (2) -> REST DAY!
+    expect(week1[2].isRest).toBe(true)
+
+    // Thursday (3) -> Back + Biceps (index 2)
+    expect(week1[3].name).toBe('Back + Biceps')
+    expect(week1[3].sequenceIndex).toBe(2)
+
+    // Friday (4) -> Legs + Abs (index 3)
+    expect(week1[4].name).toBe('Legs + Abs')
+    expect(week1[4].sequenceIndex).toBe(3)
+
+    // Saturday (5) -> Shoulder (index 0)
+    expect(week1[5].name).toBe('Shoulder')
+    expect(week1[5].sequenceIndex).toBe(0)
+
+    // Sunday (6) -> Training Day! Chest + Triceps (index 1)
+    expect(week1[6].isRest).toBe(false)
+    expect(week1[6].name).toBe('Chest + Triceps')
+    expect(week1[6].sequenceIndex).toBe(1)
+  })
+
+  // ==================== TEST H: SEQUENCE MANIPULATION ====================
+  it('Test H: Adding and removing custom workout groups adapts rotation sequence length dynamically', () => {
     const update = fn => {
       const s = useStore.getState().S
       fn(s)
@@ -327,11 +427,11 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     removeSequenceGroup(update, idToRemove)
     s = useStore.getState().S
     expect(s.scheduleConfig.rotationSequence.length).toBe(5)
-    expect(s.scheduleConfig.rotationSequence[0].name).toBe('Chest')
+    expect(s.scheduleConfig.rotationSequence[0].name).toBe('Chest + Triceps')
   })
 
-  // ==================== TEST H: UI RENDERING ====================
-  it('Test H: WeeklyPlanner renders both scheduling modes, sequence controls, and 7-day grid', () => {
+  // ==================== TEST I: UI RENDERING ====================
+  it('Test I: WeeklyPlanner renders week navigation, both scheduling modes, sequence controls, and 7-day grid', () => {
     const s = JSON.parse(JSON.stringify(mockState))
     s.scheduleConfig = {
       mode: SCHEDULE_MODES.FLEXIBLE_ROTATION,
@@ -354,9 +454,15 @@ describe('IRONX — Advanced Workout Planner: Flexible Rotation & Fixed Weekly S
     expect(html).toContain('Flexible Rotation')
     expect(html).toContain('Fixed Weekly Schedule')
 
+    // Week Navigation Controls
+    expect(html).toContain('Previous Week')
+    expect(html).toContain('Next Week')
+    expect(html).toContain('Week of')
+
     // Sequence Controls & Days
     expect(html).toContain('Rolling Workout Sequence')
     expect(html).toContain('Add Workout Group')
+    expect(html).toContain('Weekly Rest Day')
     expect(html).toContain('Monday')
     expect(html).toContain('Sunday')
     expect(html).toContain('Save Plan')
