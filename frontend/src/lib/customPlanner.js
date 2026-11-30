@@ -1197,48 +1197,45 @@ export function saveWeeklySchedule(update, schedule) {
   })
 }
 
+export {
+  SCHEDULE_MODES,
+  MISSED_WORKOUT_POLICIES,
+  WORKOUT_STATUSES,
+  CONFIGURABLE_MUSCLE_GROUPS,
+  PRESET_WORKOUT_GROUPS,
+  DEFAULT_ROTATION_SEQUENCE,
+  DEFAULT_SCHEDULE_CONFIG,
+  getScheduleConfig,
+  saveScheduleConfig,
+  advanceScheduleOnCompletion,
+  skipCurrentWorkout,
+  markWorkoutStatus,
+  addSequenceGroup,
+  removeSequenceGroup,
+  reorderSequenceGroups,
+  setSchedulingMode,
+  setMissedWorkoutPolicy,
+  getResolvedWeekSchedule
+} from './workoutSchedule.js'
+
+import { getTodayScheduledWorkout as getScheduledWorkoutCore } from './workoutSchedule.js'
+
 /**
- * Determines today's scheduled workout from the Weekly Workout Planner (single source of truth).
- * Distinguishes between explicit Rest Day, Not Scheduled, and an assigned template.
+ * Determines today's scheduled workout from the Advanced Workout Scheduling Engine (single source of truth).
+ * Supports both Flexible Rolling Workout Rotation and Fixed Weekly Schedule.
  */
 export function getTodayScheduledWorkout(S, targetDate = new Date()) {
-  const d = typeof targetDate === 'string'
-    ? (targetDate.includes('T') ? new Date(targetDate) : new Date(targetDate + 'T00:00:00'))
-    : targetDate
-  const weekdayIdx = d.getDay()
-  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-
-  // Check specific day override first, then weekly schedule
-  let templateId = S?.dayPlan?.[iso] !== undefined ? S.dayPlan[iso] : null
-  if (templateId === undefined || templateId === null) {
-    const schedule = getWeeklySchedule(S)
-    templateId = schedule[weekdayIdx]
-  }
-
-  // Explicit rest day
-  if (templateId === 'rest') {
-    return { isRest: true, isUnscheduled: false, template: null, templateId: 'rest', iso, weekdayIdx }
-  }
-
-  // Not scheduled
-  if (!templateId || templateId === 'none' || templateId === '' || templateId === 'not_scheduled') {
-    return { isRest: false, isUnscheduled: true, template: null, templateId: null, iso, weekdayIdx }
-  }
-
-  // User template assigned
-  const template = getUserTemplateById(S, templateId)
-  if (!template) {
-    return { isRest: false, isUnscheduled: true, template: null, templateId: null, iso, weekdayIdx }
-  }
-
-  return { isRest: false, isUnscheduled: false, template, templateId: template.id, iso, weekdayIdx }
+  return getScheduledWorkoutCore(S, targetDate)
 }
 
 /**
  * Creates an active workout session object from a saved template without overwriting the template.
  */
 export function createSessionFromTemplate(S, templateId, dateStr = null) {
-  const tpl = getUserTemplateById(S, templateId)
+  let tpl = getUserTemplateById(S, templateId)
+  if (!tpl && DEFAULT_WORKOUT_TEMPLATES) {
+    tpl = DEFAULT_WORKOUT_TEMPLATES[templateId] || Object.values(DEFAULT_WORKOUT_TEMPLATES).find(t => t && (t.id === templateId || t.name === templateId))
+  }
   if (!tpl) return null
 
   const targetDate = dateStr || todayISO()

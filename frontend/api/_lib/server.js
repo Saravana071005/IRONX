@@ -1183,11 +1183,18 @@ const routes = {
             }
           }
 
-          // Hydrate weeklySchedule if missing or empty and not reset
-          if (state && !state.isReset && (!state.weeklySchedule || !Object.keys(state.weeklySchedule).length)) {
-            const schedDoc = await mongo.collection('weekly_schedules').findOne({ userId: user.id });
-            if (schedDoc?.schedule) {
-              state.weeklySchedule = schedDoc.schedule;
+          // Hydrate weeklySchedule & scheduleConfig if missing and not reset
+          if (state && !state.isReset) {
+            const needsSched = !state.weeklySchedule || !Object.keys(state.weeklySchedule).length;
+            const needsCfg = !state.scheduleConfig;
+            if (needsSched || needsCfg) {
+              const schedDoc = await mongo.collection('weekly_schedules').findOne({ userId: user.id });
+              if (needsSched && schedDoc?.schedule) {
+                state.weeklySchedule = schedDoc.schedule;
+              }
+              if (needsCfg && schedDoc?.scheduleConfig) {
+                state.scheduleConfig = schedDoc.scheduleConfig;
+              }
             }
           }
 
@@ -1382,10 +1389,13 @@ const routes = {
             }
           }
 
-          if (body.state.weeklySchedule !== undefined) {
+          if (body.state.weeklySchedule !== undefined || body.state.scheduleConfig !== undefined) {
+            const updateDoc = { userId: user.id, updatedAt: new Date().toISOString() };
+            if (body.state.weeklySchedule !== undefined) updateDoc.schedule = body.state.weeklySchedule;
+            if (body.state.scheduleConfig !== undefined) updateDoc.scheduleConfig = body.state.scheduleConfig;
             await mongo.collection('weekly_schedules').updateOne(
               { userId: user.id },
-              { $set: { userId: user.id, schedule: body.state.weeklySchedule, updatedAt: new Date().toISOString() } },
+              { $set: updateDoc },
               { upsert: true }
             ).catch(() => {});
           }
@@ -2247,13 +2257,67 @@ const routes = {
         const mongo = await getMongoDb();
         if (mongo) {
           const doc = await mongo.collection('weekly_schedules').findOne({ userId: user.id });
-          return json(res, 200, { schedule: doc?.schedule || {} });
+          return json(res, 200, { schedule: doc?.schedule || {}, scheduleConfig: doc?.scheduleConfig || null });
         }
       } catch (err) {
         console.error('Mongo get schedule error:', err.message);
       }
     }
-    json(res, 200, { schedule: {} });
+    json(res, 200, { schedule: {}, scheduleConfig: null });
+  },
+
+  'PUT /api/schedule': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+    const body = await readBody(req);
+    const schedule = body.schedule || {};
+    const scheduleConfig = body.scheduleConfig || null;
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('weekly_schedules').updateOne(
+            { userId: user.id },
+            { $set: { userId: user.id, schedule, scheduleConfig, updatedAt: new Date().toISOString() } },
+            { upsert: true }
+          );
+          await mongo.collection('states').updateOne(
+            { userId: user.id },
+            { $set: { 'state.weeklySchedule': schedule, 'state.scheduleConfig': scheduleConfig, updatedAt: new Date().toISOString() } }
+          );
+        }
+      } catch (err) {
+        console.error('Mongo put schedule error:', err.message);
+      }
+    }
+    json(res, 200, { ok: true, schedule, scheduleConfig });
+  },
+
+  'POST /api/schedule': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+    const body = await readBody(req);
+    const schedule = body.schedule || {};
+    const scheduleConfig = body.scheduleConfig || null;
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('weekly_schedules').updateOne(
+            { userId: user.id },
+            { $set: { userId: user.id, schedule, scheduleConfig, updatedAt: new Date().toISOString() } },
+            { upsert: true }
+          );
+          await mongo.collection('states').updateOne(
+            { userId: user.id },
+            { $set: { 'state.weeklySchedule': schedule, 'state.scheduleConfig': scheduleConfig, updatedAt: new Date().toISOString() } }
+          );
+        }
+      } catch (err) {
+        console.error('Mongo post schedule error:', err.message);
+      }
+    }
+    json(res, 200, { ok: true, schedule, scheduleConfig });
   },
 
   'GET /api/push/public-key': async (req, res) => json(res, 200, { key: vapid.publicKey }),

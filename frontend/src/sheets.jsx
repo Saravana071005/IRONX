@@ -28,7 +28,7 @@ import CardioModal from './components/CardioModal.jsx'
 import CardioTracker from './components/CardioTracker.jsx'
 import CardioWalkingTracker from './components/CardioWalkingTracker.jsx'
 import WeightProgressModal from './components/WeightProgressModal.jsx'
-import { PREDEFINED_WORKOUT_GROUPS } from './lib/customPlanner.js'
+import { PREDEFINED_WORKOUT_GROUPS, advanceScheduleOnCompletion } from './lib/customPlanner.js'
 
 const S = () => useStore.getState().S
 const update = (...a) => useStore.getState().update(...a)
@@ -1426,6 +1426,9 @@ function doFinishWorkout() {
     })
     s.workouts.push(w)
     s.active = null
+
+    // Advance flexible rotation schedule cursor idempotently
+    advanceScheduleOnCompletion(fn => fn(s), w)
 
     // 1. Award +100 XP for workout completion
     const wRes = awardXPEvent(s.xp || 0, s.xpHistory || [], 'workout:' + w.id, 'WORKOUT_COMPLETE', 100, 'Completed ' + w.name)
