@@ -2033,14 +2033,24 @@ body:has(textarea:focus) #tabbar {
 }
 .center{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:min(86vw,320px);
-  background:rgba(14, 18, 30, 0.92);
+  width:min(90vw,480px);
+  max-height:min(90dvh,calc(var(--vvh,100vh) - 32px));
+  overflow-y:auto;overflow-x:hidden;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;
+  touch-action:pan-y;
+  background:rgba(14, 18, 30, 0.95);
   background-image:var(--grad-glass-surface);
   backdrop-filter:saturate(200%) blur(32px);-webkit-backdrop-filter:saturate(200%) blur(32px);
-  border-radius:var(--r-lg);padding:22px;
+  border-radius:var(--r-lg);padding:22px 20px calc(24px + var(--sab));
   border:1px solid rgba(255, 255, 255, 0.15);
   box-shadow:0 24px 64px -10px rgba(0,0,0,.75), inset 0 1px 1.5px rgba(255, 255, 255, 0.25);
   animation:pop .28s var(--ease);
+}
+.finish-summary-modal{
+  width:min(94vw,560px);
+  max-height:min(92dvh,calc(var(--vvh,100vh) - 24px));
+  padding:20px 16px calc(28px + var(--sab));
 }
 :root[data-theme="light"] .center{
   background:rgba(255, 255, 255, 0.95);

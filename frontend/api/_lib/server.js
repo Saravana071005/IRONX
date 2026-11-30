@@ -1303,7 +1303,7 @@ const routes = {
     if (!user) return json(res, 401, { error: 'not signed in' });
     const body = await readBody(req);
     if (!body.state || typeof body.state !== 'object') return json(res, 400, { error: 'state required' });
-    delete body.state.active;              // in-progress workouts stay device-local
+    const hasActiveField = 'active' in body.state;
 
     // Sync appearance/settings updates into user_settings
     const settingsUpdates = {};
@@ -1342,6 +1342,18 @@ const routes = {
             { $set: { userId: user.id, state: body.state, updatedAt: new Date().toISOString() } },
             { upsert: true }
           );
+
+          if (hasActiveField) {
+            if (body.state.active) {
+              await mongo.collection('active_workout_sessions').updateOne(
+                { userId: user.id },
+                { $set: { userId: user.id, active: body.state.active, updatedAt: new Date().toISOString() } },
+                { upsert: true }
+              ).catch(() => {});
+            } else {
+              await mongo.collection('active_workout_sessions').deleteOne({ userId: user.id }).catch(() => {});
+            }
+          }
 
           // Scoped MongoDB collections for workout templates, sessions, and cardio logs
           if (body.state.workoutTemplates !== undefined) {
@@ -1516,6 +1528,87 @@ const routes = {
       }
     }
     json(res, 200, { ok: true, ts: body.state._ts || null });
+  },
+
+  /* ---------- Active Workout Session Continuous Sync ---------- */
+  'GET /api/workout/active': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+    try {
+      if (process.env.MONGODB_URI) {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          const doc = await mongo.collection('active_workout_sessions').findOne({ userId: user.id });
+          if (doc && doc.active) return json(res, 200, { active: doc.active, updatedAt: doc.updatedAt });
+        }
+      }
+      const st = readState(user.id) || {};
+      return json(res, 200, { active: st.active || null, updatedAt: st._ts || null });
+    } catch (err) {
+      json(res, 500, { error: err.message });
+    }
+  },
+
+  'PUT /api/workout/active': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+    const body = await readBody(req);
+    const active = body?.active || null;
+    const now = new Date().toISOString();
+    try {
+      const st = readState(user.id) || {};
+      st.active = active;
+      st._ts = Date.now();
+      atomicWrite(stateFile(user.id), JSON.stringify(st));
+
+      if (process.env.MONGODB_URI) {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          if (active) {
+            await mongo.collection('active_workout_sessions').updateOne(
+              { userId: user.id },
+              { $set: { userId: user.id, active, updatedAt: now } },
+              { upsert: true }
+            ).catch(() => {});
+          } else {
+            await mongo.collection('active_workout_sessions').deleteOne({ userId: user.id });
+          }
+          await mongo.collection('states').updateOne(
+            { userId: user.id },
+            { $set: { 'state.active': active, updatedAt: now } }
+          ).catch(() => {});
+        }
+      }
+      json(res, 200, { ok: true, active, updatedAt: now });
+    } catch (err) {
+      json(res, 500, { error: err.message });
+    }
+  },
+
+  'DELETE /api/workout/active': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+    const now = new Date().toISOString();
+    try {
+      const st = readState(user.id) || {};
+      st.active = null;
+      st._ts = Date.now();
+      atomicWrite(stateFile(user.id), JSON.stringify(st));
+
+      if (process.env.MONGODB_URI) {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('active_workout_sessions').deleteOne({ userId: user.id }).catch(() => {});
+          await mongo.collection('states').updateOne(
+            { userId: user.id },
+            { $set: { 'state.active': null, updatedAt: now } }
+          ).catch(() => {});
+        }
+      }
+      json(res, 200, { ok: true, cleared: true });
+    } catch (err) {
+      json(res, 500, { error: err.message });
+    }
   },
 
   /* ---------- User Settings & Account Isolation ---------- */

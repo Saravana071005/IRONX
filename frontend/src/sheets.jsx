@@ -1,6 +1,7 @@
 import { awardXPEvent, detectPersonalRecords, calcWeeklyConsistency } from './lib/gamification.js'
 import { useEffect, useRef, useState } from 'react'
-import { useStore, getHealthStorageKey } from './store/useStore.js'
+import { useStore, getHealthStorageKey, saveActiveWorkoutLocally } from './store/useStore.js'
+import { api } from './lib/api.js'
 import { useUI } from './store/useUI.js'
 import { EXIDX, BODYPARTS, isCardio, allExercises, equipmentOf } from './lib/exercises.js'
 import { fmtDate, fmtNum, fmtVol, fmtDur, durPart, todayISO, uid, exCount, DAYN, MONTHS_LONG, ACCENTS } from './lib/format.js'
@@ -1091,7 +1092,7 @@ function FinishSummary({ w, prs = [], e1prs = [], progressionData, close }) {
   const st = useStore(s => s.S)
   const coachOn = !!useStore(s => s.config)?.coach?.enabled && !!st.coach?.consent?.agreedAt
   const prList = progressionData?.prs || []
-  return <div style={{ textAlign: 'center', padding: '8px 0' }}>
+  return <div className="finish-summary-content" style={{ textAlign: 'center', padding: '8px 0 calc(20px + var(--sab))' }}>
     <div style={{ fontSize: 44, display: 'flex', justifyContent: 'center', color: 'var(--acc)' }}><Icon name="trophy" /></div>
     <h3 style={{ margin: '8px 0' }}>{t('Workout complete!')}</h3>
     <div className="tiles" style={{ textAlign: 'left' }}>
@@ -1328,6 +1329,8 @@ function doFinishWorkout() {
       }
     }
   })
+  saveActiveWorkoutLocally(null, currentUserId)
+  try { api('/api/workout/active', { method: 'DELETE' }).catch(() => {}) } catch {}
   useUI.getState().stopRest()
   beep(snd(), 880, 0.15); beep(snd(), 1100, 0.15, 0.18); beep(snd(), 1320, 0.3, 0.36)
   ui().openSheet(close => <PostWorkoutWeightPrompt w={w} prs={prs} e1prs={e1prs} progressionData={progressionData} close={close} />, { kind: 'center', locked: true })
@@ -1359,12 +1362,12 @@ function PostWorkoutWeightPrompt({ w, prs, e1prs, progressionData, close }) {
       useUI.getState().toast(t('Weight saved'))
     }
     close()
-    ui().openSheet(c => <FinishSummary w={w} prs={prs} e1prs={e1prs} progressionData={progressionData} close={c} />, { kind: 'center', locked: true })
+    ui().openSheet(c => <FinishSummary w={w} prs={prs} e1prs={e1prs} progressionData={progressionData} close={c} />, { kind: 'center', locked: true, className: 'finish-summary-modal' })
   }
 
   const handleSkip = () => {
     close()
-    ui().openSheet(c => <FinishSummary w={w} prs={prs} e1prs={e1prs} progressionData={progressionData} close={c} />, { kind: 'center', locked: true })
+    ui().openSheet(c => <FinishSummary w={w} prs={prs} e1prs={e1prs} progressionData={progressionData} close={c} />, { kind: 'center', locked: true, className: 'finish-summary-modal' })
   }
 
   return (

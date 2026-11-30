@@ -9,9 +9,37 @@ import { MOBILE, nativeLoad, nativeSave, syncReminder } from '../lib/mobile.js'
 import { THEME_ALIASES, THEME_PRESETS, applyThemeToDocument } from '../lib/themes.js'
 
 export const getStorageKey = userId => userId ? `gym_state_user_${userId}` : 'gym_state_guest'
+export const getActiveWorkoutStorageKey = userId => userId ? `gym_active_workout_${userId}` : 'gym_active_workout_guest'
 export const getHealthStorageKey = (userId, date) => userId ? `opengym_health_${userId}_${date}` : `opengym_health_guest_${date}`
 export const getHealthSettingsKey = (userId) => userId ? `opengym_health_settings_${userId}` : 'opengym_health_settings_guest'
 const KEY = 'gym_state_v1'
+
+export const saveActiveWorkoutLocally = (active, userId = null) => {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const key = getActiveWorkoutStorageKey(userId)
+    if (active) {
+      localStorage.setItem(key, JSON.stringify({ active, updatedAt: Date.now(), version: 1 }))
+    } else {
+      localStorage.removeItem(key)
+    }
+  } catch (e) {
+    console.warn('Failed to save active workout locally:', e)
+  }
+}
+
+export const loadActiveWorkoutLocally = (userId = null) => {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const key = getActiveWorkoutStorageKey(userId)
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed?.active ? parsed : null
+  } catch (e) {
+    return null
+  }
+}
 
 export const DEF = {
   unit: 'kg', restSec: 90, sound: true, keepAwake: true, lang: 'en',
@@ -88,10 +116,24 @@ function loadState(userId = null) {
         parsed.bronzeShade = '#C58A53'
         parsed.bgDarkness = '#090909'
       }
-      return Object.assign(clone(DEF), parsed)
+      const res = Object.assign(clone(DEF), parsed)
+      try {
+        const activeMirror = loadActiveWorkoutLocally(userId)
+        if (activeMirror && activeMirror.active) {
+          if (!res.active || (activeMirror.updatedAt && (!res._ts || activeMirror.updatedAt >= res._ts))) {
+            res.active = activeMirror.active
+          }
+        }
+      } catch {}
+      return res
     }
   } catch (e) { /* ignore */ }
-  return clone(DEF)
+  const fallback = clone(DEF)
+  try {
+    const activeMirror = loadActiveWorkoutLocally(userId)
+    if (activeMirror && activeMirror.active) fallback.active = activeMirror.active
+  } catch {}
+  return fallback
 }
 
 const hasData = st => {
@@ -148,6 +190,7 @@ export const useStore = create((set, get) => {
         localStorage.setItem(storageKey, JSON.stringify(S))
       }
     } catch (e) {}
+    saveActiveWorkoutLocally(S.active, user?.id)
     set({ S })
     if (MOBILE) nativePersist()
     if (push && user) {
@@ -161,8 +204,22 @@ export const useStore = create((set, get) => {
   // same applies to the file mirror — backgrounding is often the last thing before the OS
   // kills the app.
   if (typeof document !== 'undefined') {
+    const flushActiveWorkout = () => {
+      const active = get().S?.active
+      const user = get().user
+      if (active) {
+        saveActiveWorkoutLocally(active, user?.id)
+        try {
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon('/api/workout/active', new Blob([JSON.stringify({ active })], { type: 'application/json' }))
+          }
+        } catch {}
+      }
+    }
+
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'hidden') return
+      flushActiveWorkout()
       if (MOBILE && saveTm) {
         clearTimeout(saveTm)
         saveTm = null
@@ -174,6 +231,10 @@ export const useStore = create((set, get) => {
         get().pushState()
       }
     })
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', flushActiveWorkout)
+    }
   }
 
   // Everything a sign-out leaves behind on this device, whichever way it was triggered.
@@ -181,8 +242,10 @@ export const useStore = create((set, get) => {
     const user = get().user
     if (user?.id) {
       try { localStorage.removeItem(getStorageKey(user.id)) } catch {}
+      try { localStorage.removeItem(getActiveWorkoutStorageKey(user.id)) } catch {}
       try { localStorage.removeItem(`gym_settings_${user.id}`) } catch {}
     }
+    try { localStorage.removeItem(getActiveWorkoutStorageKey(null)) } catch {}
     try {
       const keysToRemove = []
       for (let i = 0; i < localStorage.length; i++) {
@@ -212,6 +275,29 @@ export const useStore = create((set, get) => {
     // owner has both enabled the Coach and connected a provider — every Coach entry point in
     // the app hangs off it, so an unconfigured instance renders exactly what it always did.
     config: null,
+    workoutSaveStatus: 'saved',
+    setWorkoutSaveStatus: status => set({ workoutSaveStatus: status }),
+
+    async syncActiveWorkout(session = null) {
+      const user = get().user
+      const active = session !== undefined ? session : get().S?.active
+      saveActiveWorkoutLocally(active, user?.id)
+      if (!user) {
+        set({ workoutSaveStatus: 'saved' })
+        return
+      }
+      set({ workoutSaveStatus: 'saving' })
+      try {
+        await api('/api/workout/active', {
+          method: 'PUT',
+          body: JSON.stringify({ active }),
+          timeout: 3000
+        })
+        set({ workoutSaveStatus: 'saved' })
+      } catch (e) {
+        set({ workoutSaveStatus: 'offline' })
+      }
+    },
 
     // Mutate a draft of S via producer fn, then persist + schedule sync.
     update(mut, push = true) {
@@ -433,9 +519,15 @@ export const useStore = create((set, get) => {
         const currentUser = get().user
         const dirty = localStorage.getItem('gym_dirty') === '1'
         if (state && currentUser && (!hasData(S) || ((state._ts || 0) >= (S._ts || 0) && !dirty))) {
-          const active = S.active
+          const mirror = loadActiveWorkoutLocally(currentUser.id)
+          const localActive = mirror?.active || S.active
           const next = Object.assign(clone(DEF), state)
-          if (active) next.active = active
+          if (localActive) {
+            next.active = localActive
+          } else if (state.active) {
+            next.active = state.active
+            saveActiveWorkoutLocally(state.active, currentUser.id)
+          }
           persist(next, false)
           applyThemeToDocument(next)
           localStorage.removeItem('gym_dirty')

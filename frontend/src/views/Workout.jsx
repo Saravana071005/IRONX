@@ -1,7 +1,7 @@
 import { evaluateOverloadGuidance } from '../lib/overload.js'
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useStore } from '../store/useStore.js'
+import { useStore, saveActiveWorkoutLocally } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { exOr, allExercises, BODYPARTS, registerCustom } from '../lib/exercises.js'
 import { effectiveRoutine, lastEntryFor, getPreviousExercisePerformance, bestWeightFor, buildSets, setsDoneActive, supersetUnits, unitOf, setLabel, modeOf, EFFORT, effortOf, stepEffort, capEffort, fmtSec } from '../lib/history.js'
@@ -938,6 +938,9 @@ function ActiveWorkout() {
   const nav = useNavigate()
   const S = useStore(s => s.S)
   const update = useStore(s => s.update)
+  const saveStatus = useStore(s => s.workoutSaveStatus || 'saved')
+  const syncActiveWorkout = useStore(s => s.syncActiveWorkout)
+  const fieldDebounceRef = useRef(null)
   const { startRest, stopRest } = useUI()
   const A = S.active
   const units = supersetUnits(A.entries)
@@ -945,6 +948,40 @@ function ActiveWorkout() {
   const unit = A.entries.length ? unitOf(units, cur) : []
   const unitIdx = units.findIndex(u => u === unit)
   const isSuperset = unit.length > 1
+
+  // Smart Resume: if A.cur points to an already-completed exercise, advance to first incomplete exercise
+  useEffect(() => {
+    if (!A || !A.entries || !A.entries.length) return
+    const curIdx = Math.min(A.cur || 0, A.entries.length - 1)
+    const curDone = A.entries[curIdx]?.sets?.length > 0 && A.entries[curIdx].sets.every(s => s && s.done)
+    if (curDone) {
+      const nextIncomplete = A.entries.findIndex(e => e.sets && e.sets.some(s => !s.done))
+      if (nextIncomplete !== -1 && nextIncomplete !== curIdx) {
+        update(s => { if (s.active) s.active.cur = nextIncomplete }, false)
+      }
+    }
+  }, [A?.id])
+
+  // Mobile app backgrounding & page lifecycle listeners for active workout autosave
+  useEffect(() => {
+    const flushActive = () => {
+      const current = useStore.getState().S.active
+      const uid = useStore.getState().user?.id
+      if (current) {
+        saveActiveWorkoutLocally(current, uid)
+        useStore.getState().syncActiveWorkout(current)
+      }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushActive()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', flushActive)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', flushActive)
+    }
+  }, [])
 
   useEffect(() => {
     if (A && Array.isArray(A.entries) && A.entries.length > 0) {
@@ -956,9 +993,15 @@ function ActiveWorkout() {
   const done = setsDoneActive(A)
 
   const mutEntry = (idx, fn) => update(s => { fn(s.active.entries[idx]) }, true)
-  const setField = (idx, i, field, v) => mutEntry(idx, e => {
-    if (v == null) delete e.sets[i][field]; else e.sets[i][field] = v
-  })
+  const setField = (idx, i, field, v) => {
+    mutEntry(idx, e => {
+      if (v == null) delete e.sets[i][field]; else e.sets[i][field] = v
+    })
+    if (fieldDebounceRef.current) clearTimeout(fieldDebounceRef.current)
+    fieldDebounceRef.current = setTimeout(() => {
+      syncActiveWorkout()
+    }, 400)
+  }
   const modeAt = idx => modeOf({ ...(A.entries[idx].target || {}), id: A.entries[idx].id })
 
   const addSet = idx => mutEntry(idx, e => {
@@ -1077,7 +1120,7 @@ function ActiveWorkout() {
     const m = modeAt(idx)
     const cardioEntry = m === 'cardio'
     const isLastUnit = unitIdx >= units.length - 1
-    let askTop = false, exJustDone = false, workoutDone = false
+    let askTop = false, exJustDone = false, workoutDone = false, advanceUnit = false
     mutEntry(idx, e => {
       e.sets[i].done = !e.sets[i].done
       if (e.sets[i].done) {
@@ -1091,8 +1134,15 @@ function ActiveWorkout() {
         else if (unitDone) stopRest()
         if (unitDone && isLastUnit) workoutDone = true
         if (e.sets.every(x => x.done)) { exJustDone = true; if (m === 'reps' && !e.asked) { e.asked = true; askTop = true } }
+        if (unitDone && !isLastUnit) {
+          advanceUnit = true
+        }
       }
     })
+    if (advanceUnit && units[unitIdx + 1]) {
+      update(s => { if (s.active) s.active.cur = units[unitIdx + 1][0] }, false)
+    }
+    syncActiveWorkout()
     if (askTop) {
       if (S.stealthMode) useUI.getState().toast(t('Exercise completed'))
       else topWeightSheet(idx)
@@ -1155,8 +1205,34 @@ function ActiveWorkout() {
 
   return <div className="narrow">
     <div className="hdr">
-      <button className="iconbtn" aria-label={t('Discard')} onClick={() => confirmSheet({ title: t('Discard workout?'), message: t('The sets you logged in this session will be lost.'), confirmText: t('Discard'), danger: true, onConfirm: () => { update(s => { s.active = null }); stopRest(); nav('/home') } })}><Icon name="xmark" /></button>
-      <div style={{ textAlign: 'center' }}><div style={{ fontWeight: 600 }}>{A.name}</div><div className="sub"><Elapsed start={A.start} /> · {t('{0} sets', done + '/' + total)}</div></div>
+      <button className="iconbtn" aria-label={t('Discard')} onClick={() => confirmSheet({
+        title: t('Discard workout?'),
+        message: t('The sets you logged in this session will be lost.'),
+        confirmText: t('Discard'),
+        danger: true,
+        onConfirm: () => {
+          saveActiveWorkoutLocally(null, S.user?.id)
+          api('/api/workout/active', { method: 'DELETE' }).catch(() => {})
+          update(s => { s.active = null })
+          stopRest()
+          nav('/home')
+        }
+      })}><Icon name="xmark" /></button>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ fontWeight: 600 }}>{A.name}</div>
+        <div className="sub" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <span><Elapsed start={A.start} /> · {t('{0} sets', done + '/' + total)}</span>
+          <span style={{ fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 3, opacity: 0.85 }}>
+            · {saveStatus === 'saving' ? (
+              <span style={{ color: 'var(--yellow, #E8B477)' }}>● {t('Saving...')}</span>
+            ) : saveStatus === 'offline' ? (
+              <span style={{ color: 'var(--label-3)' }}>☁ {t('Stored locally')}</span>
+            ) : (
+              <span style={{ color: 'var(--theme-accent, #E8B477)' }}>✓ {t('Saved')}</span>
+            )}
+          </span>
+        </div>
+      </div>
       <div style={{ display: 'flex', gap: 6 }}>
         <button
           className="iconbtn"

@@ -77,7 +77,11 @@ export default function InteractiveMuscleViewer({
   // Touch gesture handlers
   const handleTouchStart = (e) => {
     if (e.touches.length === 1) {
-      isDraggingRef.current = true
+      if (scale > 1) {
+        isDraggingRef.current = true
+      } else {
+        isDraggingRef.current = false
+      }
       lastTouchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
       handleDoubleTap()
     } else if (e.touches.length === 2) {
@@ -519,9 +523,9 @@ export default function InteractiveMuscleViewer({
           display: 'flex',
           justifyContent: 'center',
           alignItems: 'center',
-          touchAction: 'none',
+          touchAction: scale > 1 ? 'none' : 'pan-y',
           cursor: scale > 1 ? 'grab' : 'default',
-          minHeight: isFullscreen ? 'calc(100vh - 160px)' : 340,
+          minHeight: isFullscreen ? 'calc(100vh - 160px)' : 'clamp(260px, 38vh, 340px)',
           position: 'relative'
         }}
       >
