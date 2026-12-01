@@ -6,7 +6,7 @@
    - Never cache authenticated /api/* endpoints or private user sessions
    - Safe cache eviction of legacy caches on activate
 */
-const CACHE_NAME = 'ironx-v4.0';
+const CACHE_NAME = 'ironx-v4.1';
 
 const PRECACHE_ASSETS = [
   './',
@@ -68,6 +68,9 @@ self.addEventListener('fetch', (event) => {
 
   // CRITICAL SECURITY RULE: Never intercept or cache authenticated API calls
   if (url.pathname.startsWith('/api/')) return;
+
+  // Never abort/throttle large MediaPipe WASM / PoseLandmarker binaries in Service Worker
+  if (url.pathname.includes('/mediapipe/') || url.pathname.endsWith('.wasm') || url.pathname.endsWith('.task')) return;
 
   const isHashedAsset = url.pathname.includes('/assets/');
   const isMedia = url.pathname.includes('/img/') || url.pathname.includes('/gif/') || url.pathname.includes('/sounds/') || url.pathname.includes('/fonts/');

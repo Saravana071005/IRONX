@@ -73,6 +73,7 @@ export const POSE_MODEL_INFO = {
   packageVersion: '1.2.3',
   license: 'Apache-2.0',
   modelName: 'MediaPipe Pose Landmarker (Lite Float16)',
+  localModelPath: '/mediapipe/models/pose_landmarker_lite.task',
   modelUrl: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   localWasmPath: '/mediapipe/wasm',
   cdnWasmPath: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm'
@@ -399,9 +400,10 @@ export function drawPoseOverlay(ctx, landmarks, width, height, options = {}) {
 }
 
 /**
- * Loads Google MediaPipe PoseLandmarker safely in browser environments (WebGL GPU -> CPU fallback).
+ * Loads Google MediaPipe PoseLandmarker safely in browser environments (local-first WASM & model, GPU -> CPU fallback).
+ * Returns { landmarker, delegateUsed } so callers can surface diagnostics and switch delegates cleanly.
  */
-export async function createPoseLandmarker() {
+export async function createPoseLandmarker({ preferCpu = false } = {}) {
   const vision = await import('@mediapipe/tasks-vision')
   const { FilesetResolver, PoseLandmarker } = vision
 
@@ -412,21 +414,33 @@ export async function createPoseLandmarker() {
     fileset = await FilesetResolver.forVisionTasks(POSE_MODEL_INFO.cdnWasmPath)
   }
 
-  const baseCreate = (delegate) => PoseLandmarker.createFromOptions(fileset, {
-    baseOptions: {
-      modelAssetPath: POSE_MODEL_INFO.modelUrl,
-      delegate
-    },
-    runningMode: 'VIDEO',
-    numPoses: 2,
-    minPoseDetectionConfidence: 0.55,
-    minPosePresenceConfidence: 0.55,
-    minTrackingConfidence: 0.55
-  })
-
-  try {
-    return await baseCreate('GPU')
-  } catch {
-    return await baseCreate('CPU')
+  const createWith = async (modelAssetPath, delegate) => {
+    const instance = await PoseLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath,
+        delegate
+      },
+      runningMode: 'VIDEO',
+      numPoses: 2,
+      minPoseDetectionConfidence: 0.5,
+      minPosePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    })
+    return { landmarker: instance, delegateUsed: delegate }
   }
+
+  const delegates = preferCpu ? ['CPU'] : ['GPU', 'CPU']
+  const modelPaths = [POSE_MODEL_INFO.localModelPath, POSE_MODEL_INFO.modelUrl]
+
+  let lastErr = null
+  for (const modelPath of modelPaths) {
+    for (const del of delegates) {
+      try {
+        return await createWith(modelPath, del)
+      } catch (err) {
+        lastErr = err
+      }
+    }
+  }
+  throw lastErr || new Error('Unable to load MediaPipe Pose Landmarker model')
 }

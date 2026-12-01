@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { t } from '../lib/i18n.js'
@@ -32,6 +33,11 @@ function formatClock(sec) {
   return `${m}:${r.toString().padStart(2, '0')}`
 }
 
+function formatTwoDigits(n) {
+  const val = Math.max(0, Math.floor(Number(n) || 0))
+  return val < 10 ? `0${val}` : String(val)
+}
+
 export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
   const exercise = useMemo(() => getExerciseById(exerciseId), [exerciseId])
   const logAiWorkout = useStore(s => s.logAiWorkout)
@@ -42,25 +48,39 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
   const [targetReps, setTargetReps] = useState(exercise?.defaultReps || 12)
   const [targetDurationSec, setTargetDurationSec] = useState(exercise?.defaultDurationSec || 45)
   const [restSec, setRestSec] = useState(exercise?.defaultRestSec ?? 45)
-  const [facingMode, setFacingMode] = useState('user') // 'user' (front) | 'environment' (rear)
+  const [facingMode, setFacingMode] = useState('user') // 'user' | 'environment'
 
   // Manual-only state for unsupported exercises
   const [manualSetsDone, setManualSetsDone] = useState(exercise?.defaultSets || 3)
   const [manualRepsPerSet, setManualRepsPerSet] = useState(exercise?.defaultReps || 10)
 
-  // Camera & Pose Engine state
-  const [uiStage, setUiStage] = useState('setup') // 'setup' | 'loading_model' | 'live' | 'summary'
+  // Camera & Pose Engine lifecycle state
+  const [uiStage, setUiStage] = useState('setup') // 'setup' | 'live' | 'summary'
+  const [activeStream, setActiveStream] = useState(null)
   const [cameraError, setCameraError] = useState(null)
+  const [needsManualPlay, setNeedsManualPlay] = useState(false)
   const [bgInterrupted, setBgInterrupted] = useState(false)
   const [facingSupported, setFacingSupported] = useState(true)
+  const [switchingCamera, setSwitchingCamera] = useState(false)
+
+  // Honest diagnostics state (never displays fake 0% confidence while idle)
+  const [cameraStatusMsg, setCameraStatusMsg] = useState('Waiting for camera...')
+  const [modelStatusMsg, setModelStatusMsg] = useState('Not started')
+  const [poseStatusMsg, setPoseStatusMsg] = useState('Waiting for video frames...')
+  const [videoDims, setVideoDims] = useState('—')
+  const [trackState, setTrackState] = useState('none')
+  const [framesProcessed, setFramesProcessed] = useState(0)
+  const [liveFps, setLiveFps] = useState(null)
+  const [confidencePct, setConfidencePct] = useState(null)
+  const [showDiagnostics, setShowDiagnostics] = useState(true)
+
+  // Pose tracking state
   const [countdownVal, setCountdownVal] = useState(3)
   const [poseReady, setPoseReady] = useState(false)
   const [positioningHint, setPositioningHint] = useState('Align inside camera frame')
   const [multiPersonWarn, setMultiPersonWarn] = useState(false)
   const [formCue, setFormCue] = useState('')
   const [romPct, setRomPct] = useState(0)
-  const [confidencePct, setConfidencePct] = useState(0)
-  const [liveFps, setLiveFps] = useState(0)
   const [saving, setSaving] = useState(false)
   const [savedRecord, setSavedRecord] = useState(null)
   const [ctrl, setCtrl] = useState(() => createAiWorkoutController({
@@ -73,25 +93,32 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
     restSec: exercise?.defaultRestSec ?? 45
   }))
 
-  // Hardware & tracking refs
+  // Stable hardware & loop refs
   const videoRef = useRef(null)
   const canvasRef = useRef(null)
   const streamRef = useRef(null)
   const landmarkerRef = useRef(null)
+  const delegateUsedRef = useRef(null)
+  const cpuFallbackAttemptedRef = useRef(false)
   const rafRef = useRef(null)
+  const loopTokenRef = useRef(0)
+  const cameraBusyRef = useRef(false)
   const smootherRef = useRef(new LandmarkSmoother(0.42))
   const lastCentroidRef = useRef(null)
-  const lastVideoTimeRef = useRef(-1)
+  const lastDetectTsRef = useRef(0)
   const stableReadyFramesRef = useRef(0)
   const ctrlRef = useRef(ctrl)
   const countdownTimerRef = useRef(null)
   const sessionIdRef = useRef('aiw_' + uid())
   const isSavingRef = useRef(false)
   const fpsCounterRef = useRef({ frames: 0, startMs: Date.now() })
+  const unmountedRef = useRef(false)
 
   useEffect(() => { ctrlRef.current = ctrl }, [ctrl])
 
-  const stopCameraAndLoop = () => {
+  // Stop active rAF loop cleanly without destroying persistent model unless unmounting
+  const stopInferenceLoop = useCallback(() => {
+    loopTokenRef.current += 1
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current)
       rafRef.current = null
@@ -100,46 +127,75 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
       clearInterval(countdownTimerRef.current)
       countdownTimerRef.current = null
     }
-    if (streamRef.current) {
+  }, [])
+
+  // Release every MediaStreamTrack & detach <video> element cleanly
+  const releaseCameraStream = useCallback(() => {
+    stopInferenceLoop()
+    const stream = streamRef.current
+    if (stream) {
       try {
-        streamRef.current.getTracks().forEach(tr => {
-          try { tr.stop() } catch {}
+        stream.getTracks().forEach(track => {
+          try {
+            track.onended = null
+            track.stop()
+          } catch {}
         })
       } catch {}
       streamRef.current = null
     }
     if (videoRef.current) {
-      try { videoRef.current.srcObject = null } catch {}
+      try {
+        videoRef.current.pause()
+        videoRef.current.srcObject = null
+      } catch {}
     }
-  }
+    if (!unmountedRef.current) {
+      setActiveStream(null)
+      setTrackState('stopped')
+    }
+  }, [stopInferenceLoop])
 
-  // Cleanup camera hardware and MediaPipe instance strictly on unmount
+  // Cleanup everything on unmount
   useEffect(() => {
+    unmountedRef.current = false
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices) {
       navigator.mediaDevices.enumerateDevices().then(devs => {
         const cams = devs.filter(d => d.kind === 'videoinput')
-        setFacingSupported(cams.length > 1 || /iPhone|iPad|Android/i.test(navigator.userAgent || ''))
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '')
+        setFacingSupported(cams.length > 1 || isMobile)
       }).catch(() => {})
     }
 
     return () => {
-      stopCameraAndLoop()
+      unmountedRef.current = true
+      stopInferenceLoop()
+      if (streamRef.current) {
+        try {
+          streamRef.current.getTracks().forEach(tr => { try { tr.stop() } catch {} })
+        } catch {}
+        streamRef.current = null
+      }
+      if (videoRef.current) {
+        try { videoRef.current.srcObject = null } catch {}
+      }
       if (landmarkerRef.current && typeof landmarkerRef.current.close === 'function') {
         try { landmarkerRef.current.close() } catch {}
         landmarkerRef.current = null
       }
     }
-  }, [])
+  }, [stopInferenceLoop])
 
-  // Handle page visibility / screen lock safely (no fake background camera claims)
+  // Auto-pause and release camera safely when Safari PWA loses foreground
   useEffect(() => {
     const onVisChange = () => {
       if (typeof document !== 'undefined' && document.hidden && uiStage === 'live') {
-        stopCameraAndLoop()
-        setCtrl(prev => (prev.status === 'tracking' || prev.status === 'countdown')
+        releaseCameraStream()
+        setCtrl(prev => (prev.status === 'tracking' || prev.status === 'countdown' || prev.status === 'ready')
           ? { ...prev, status: 'paused' }
           : prev
         )
+        setCameraStatusMsg('Camera stream interrupted (background)')
         setBgInterrupted(true)
       }
     }
@@ -151,18 +207,18 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
         document.removeEventListener('visibilitychange', onVisChange)
       }
     }
-  }, [uiStage])
+  }, [uiStage, releaseCameraStream])
 
-  // Rest timer 1s ticker
+  // Rest countdown ticker
   useEffect(() => {
     if (ctrl.status !== 'resting') return
     const timer = setInterval(() => {
       setCtrl(prev => tickRestTimer(prev, Date.now()))
-    }, 400)
+    }, 350)
     return () => clearInterval(timer)
   }, [ctrl.status])
 
-  // Countdown progression before first set begins counting
+  // Preparation 3..2..1 countdown once full body is visible
   useEffect(() => {
     if (ctrl.status !== 'countdown') return
     setCountdownVal(3)
@@ -191,89 +247,71 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
     }
   }, [ctrl.status])
 
-  // When all sets finish, stop camera & move to review/save summary
+  // Complete workout transitions out of live camera cleanly
   useEffect(() => {
     if (ctrl.status === 'completed' && uiStage === 'live') {
-      stopCameraAndLoop()
+      releaseCameraStream()
       setUiStage('summary')
     }
-  }, [ctrl.status, uiStage])
+  }, [ctrl.status, uiStage, releaseCameraStream])
 
-  const startLiveCameraSession = async (chosenFacing = facingMode) => {
-    if (!exercise || !exercise.cameraReady) return
-    setCameraError(null)
-    setBgInterrupted(false)
+  // Single guarded rAF pose detection loop (NEVER runs multiple loops simultaneously)
+  const startPoseLoop = useCallback((token) => {
+    const step = () => {
+      if (unmountedRef.current || loopTokenRef.current !== token) return
+      const v = videoRef.current
+      const stream = streamRef.current
+      const landmarker = landmarkerRef.current
 
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError(t('Camera access requires HTTPS and a supported browser with getUserMedia().'))
-      return
-    }
+      if (!v || !stream || !landmarker) return
 
-    const freshCtrl = createAiWorkoutController({
-      exerciseId: exercise.id,
-      exerciseName: exercise.name,
-      mode: exercise.mode,
-      targetSets,
-      targetReps,
-      targetDurationSec,
-      restSec
-    })
-    freshCtrl.status = 'ready'
-    setCtrl(freshCtrl)
-    ctrlRef.current = freshCtrl
-    sessionIdRef.current = 'aiw_' + uid()
-    smootherRef.current.reset()
-    lastCentroidRef.current = null
-    stableReadyFramesRef.current = 0
-    lastVideoTimeRef.current = -1
+      const vTrack = stream.getVideoTracks()[0]
+      if (vTrack && vTrack.readyState !== 'live') {
+        setTrackState(vTrack.readyState)
+        setCameraStatusMsg('Camera stream interrupted')
+        setCameraError(t('Camera stream stopped unexpectedly. Tap Retry Camera.'))
+        return
+      }
 
-    setUiStage('loading_model')
+      if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0 && !v.paused && !v.ended) {
+        const perfNow = performance.now()
+        // Cap inference cleanly to <= 30fps and enforce strictly monotonic timestamp for MediaPipe
+        if (perfNow - lastDetectTsRef.current >= 32) {
+          const tsMs = Math.max(perfNow, lastDetectTsRef.current + 1)
+          lastDetectTsRef.current = tsMs
+          const epochMs = Date.now()
 
-    try {
-      const [stream, landmarker] = await Promise.all([
-        navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: { ideal: chosenFacing },
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 30, max: 30 }
-          }
-        }),
-        landmarkerRef.current ? Promise.resolve(landmarkerRef.current) : createPoseLandmarker()
-      ])
-
-      landmarkerRef.current = landmarker
-      streamRef.current = stream
-      setUiStage('live')
-
-      // Attach video stream and launch rAF inference loop
-      requestAnimationFrame(() => {
-        const videoEl = videoRef.current
-        if (!videoEl) return
-        videoEl.srcObject = stream
-        videoEl.play().catch(() => {})
-
-        const processFrame = () => {
-          if (!streamRef.current || !videoRef.current || !landmarkerRef.current) return
-          const v = videoRef.current
-          if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0 && v.currentTime !== lastVideoTimeRef.current) {
-            lastVideoTimeRef.current = v.videoTime || v.currentTime
-            const nowMs = performance.now()
-            const epochMs = Date.now()
-
-            let res = null
-            try {
-              res = landmarkerRef.current.detectForVideo(v, nowMs)
-            } catch {
-              res = null
+          let res = null
+          try {
+            res = landmarker.detectForVideo(v, tsMs)
+          } catch (err) {
+            // If GPU WebGL delegate fails on an older iOS GPU context, switch ONCE cleanly to CPU
+            if (delegateUsedRef.current === 'GPU' && !cpuFallbackAttemptedRef.current) {
+              cpuFallbackAttemptedRef.current = true
+              setModelStatusMsg('Switching AI to CPU fallback...')
+              createPoseLandmarker({ preferCpu: true })
+                .then(({ landmarker: cpuLm, delegateUsed }) => {
+                  if (unmountedRef.current || loopTokenRef.current !== token) return
+                  try { landmarkerRef.current?.close?.() } catch {}
+                  landmarkerRef.current = cpuLm
+                  delegateUsedRef.current = delegateUsed
+                  setModelStatusMsg(`Ready (${delegateUsed})`)
+                })
+                .catch((e2) => {
+                  setModelStatusMsg(`Model error: ${e2?.message || 'detect failed'}`)
+                })
+            } else {
+              setModelStatusMsg(`Detection paused: ${err?.message || 'frame error'}`)
             }
+            res = null
+          }
 
-            // FPS measurement
+          if (res) {
+            setFramesProcessed(prev => prev + 1)
             fpsCounterRef.current.frames += 1
             const elapsedFpsMs = epochMs - fpsCounterRef.current.startMs
             if (elapsedFpsMs >= 1000) {
-              setLiveFps(Math.round((fpsCounterRef.current.frames * 1000) / elapsedFpsMs))
+              setLiveFps(Math.max(1, Math.round((fpsCounterRef.current.frames * 1000) / elapsedFpsMs)))
               fpsCounterRef.current = { frames: 0, startMs: epochMs }
             }
 
@@ -284,7 +322,7 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
                 canvas.height = v.videoHeight
               }
               const ctx = canvas.getContext('2d')
-              const primary = selectPrimaryPose(res?.landmarks || [], lastCentroidRef.current)
+              const primary = selectPrimaryPose(res.landmarks || [], lastCentroidRef.current)
               setMultiPersonWarn(primary.multiPersonDetected)
 
               if (primary.landmarks) {
@@ -294,6 +332,7 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
                 setPoseReady(readiness.ready)
                 setPositioningHint(readiness.positioningHint)
                 setConfidencePct(Math.round(readiness.avgConfidence * 100))
+                setPoseStatusMsg(readiness.ready ? 'Body detected' : 'Body not fully visible')
 
                 drawPoseOverlay(ctx, smoothed, canvas.width, canvas.height, {
                   highlightJoints: exercise.highlightJoints,
@@ -324,109 +363,358 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
                 drawPoseOverlay(ctx, null, canvas.width, canvas.height)
                 setPoseReady(false)
                 setConfidencePct(0)
-                setPositioningHint('Step into full camera view')
+                setPoseStatusMsg('Detecting body...')
+                setPositioningHint('Step back so full body fits inside frame')
                 stableReadyFramesRef.current = 0
               }
             }
           }
-          rafRef.current = requestAnimationFrame(processFrame)
         }
-
-        rafRef.current = requestAnimationFrame(processFrame)
-      })
-    } catch (err) {
-      stopCameraAndLoop()
-      setUiStage('setup')
-      const name = err?.name || ''
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        setCameraError(t('Camera permission denied. Enable Camera access in iPhone Settings → Safari → Camera (or browser site settings), then retry.'))
-      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        setCameraError(t('No camera device found on this device.'))
-      } else if (name === 'NotReadableError') {
-        setCameraError(t('Camera is already in use by another app or tab. Close it and retry.'))
-      } else if (name === 'SecurityError') {
-        setCameraError(t('Camera access requires a secure HTTPS connection.'))
-      } else {
-        setCameraError(err?.message || t('Unable to initialize camera or pose model.'))
       }
+
+      rafRef.current = requestAnimationFrame(step)
+    }
+
+    rafRef.current = requestAnimationFrame(step)
+  }, [exercise])
+
+  // Wait deterministically for loadedmetadata & non-zero videoWidth/Height before loading MediaPipe / running loop
+  const waitForVideoReadyAndStartAi = useCallback(async (videoEl, stream, token) => {
+    const checkReady = () =>
+      videoEl &&
+      videoEl.readyState >= 2 &&
+      videoEl.videoWidth > 0 &&
+      videoEl.videoHeight > 0
+
+    setCameraStatusMsg('Waiting for video frames...')
+
+    await new Promise((resolve) => {
+      if (checkReady() || unmountedRef.current || loopTokenRef.current !== token) {
+        resolve()
+        return
+      }
+      let resolved = false
+      const done = () => {
+        if (resolved) return
+        resolved = true
+        cleanup()
+        resolve()
+      }
+      const onEvent = () => {
+        if (checkReady()) done()
+      }
+      const timer = setInterval(() => {
+        if (unmountedRef.current || loopTokenRef.current !== token) done()
+        else if (checkReady()) done()
+      }, 150)
+      const timeout = setTimeout(done, 7000)
+
+      const cleanup = () => {
+        clearInterval(timer)
+        clearTimeout(timeout)
+        videoEl.removeEventListener('loadedmetadata', onEvent)
+        videoEl.removeEventListener('loadeddata', onEvent)
+        videoEl.removeEventListener('canplay', onEvent)
+        videoEl.removeEventListener('playing', onEvent)
+      }
+
+      videoEl.addEventListener('loadedmetadata', onEvent)
+      videoEl.addEventListener('loadeddata', onEvent)
+      videoEl.addEventListener('canplay', onEvent)
+      videoEl.addEventListener('playing', onEvent)
+    })
+
+    if (unmountedRef.current || loopTokenRef.current !== token) return
+
+    if (!videoEl.videoWidth || !videoEl.videoHeight) {
+      setCameraStatusMsg('Camera stream stalled (0×0 frames)')
+      setCameraError(t('Camera permission was granted but video frames did not arrive. Tap Retry Camera.'))
+      return
+    }
+
+    setVideoDims(`${videoEl.videoWidth}×${videoEl.videoHeight}`)
+    setCameraStatusMsg('Camera live')
+    setPoseStatusMsg('Detecting body...')
+
+    // Load MediaPipe AFTER live video preview is already visible on screen
+    if (!landmarkerRef.current) {
+      setModelStatusMsg('Loading AI pose model...')
+      try {
+        const { landmarker, delegateUsed } = await createPoseLandmarker()
+        if (unmountedRef.current || loopTokenRef.current !== token) {
+          try { landmarker?.close?.() } catch {}
+          return
+        }
+        landmarkerRef.current = landmarker
+        delegateUsedRef.current = delegateUsed
+        setModelStatusMsg(`Ready (${delegateUsed})`)
+      } catch (err) {
+        setModelStatusMsg(`Model load failed`)
+        setCameraError(t('Pose AI model failed to load ({0}). Camera preview remains active — check connection and retry.', err?.message || 'load error'))
+        return
+      }
+    } else {
+      setModelStatusMsg(`Ready (${delegateUsedRef.current || 'OK'})`)
+    }
+
+    if (unmountedRef.current || loopTokenRef.current !== token) return
+    fpsCounterRef.current = { frames: 0, startMs: Date.now() }
+    startPoseLoop(token)
+  }, [startPoseLoop])
+
+  // Synchronously attach stream to mounted <video> whenever stream/stage commits (eliminates rAF mount race)
+  useEffect(() => {
+    if (uiStage !== 'live' || !activeStream) return
+    const videoEl = videoRef.current
+    if (!videoEl) return
+
+    const token = ++loopTokenRef.current
+    setCameraStatusMsg('Starting video stream...')
+    setNeedsManualPlay(false)
+
+    videoEl.muted = true
+    videoEl.defaultMuted = true
+    videoEl.playsInline = true
+    videoEl.autoplay = true
+    videoEl.setAttribute('playsinline', 'true')
+    videoEl.setAttribute('webkit-playsinline', 'true')
+    videoEl.setAttribute('muted', '')
+    videoEl.setAttribute('autoplay', '')
+    if (videoEl.srcObject !== activeStream) {
+      videoEl.srcObject = activeStream
+    }
+
+    const vTrack = activeStream.getVideoTracks()[0]
+    if (vTrack) {
+      setTrackState(vTrack.readyState)
+      vTrack.onended = () => {
+        if (!unmountedRef.current) {
+          setTrackState('ended')
+          setCameraStatusMsg('Camera stream interrupted')
+          setCameraError(t('Camera track ended. Tap Retry Camera to reconnect.'))
+        }
+      }
+    }
+
+    const tryPlay = async () => {
+      try {
+        await videoEl.play()
+        setNeedsManualPlay(false)
+        waitForVideoReadyAndStartAi(videoEl, activeStream, token)
+      } catch (err) {
+        if (err?.name === 'NotAllowedError') {
+          setNeedsManualPlay(true)
+          setCameraStatusMsg('Tap Play Video to unlock iOS preview')
+        } else {
+          // Even if play() throws transiently on track switch, probe readiness cleanly
+          waitForVideoReadyAndStartAi(videoEl, activeStream, token)
+        }
+      }
+    }
+
+    tryPlay()
+
+    return () => {
+      // Invalidate previous loop when stream changes
+      if (loopTokenRef.current === token) {
+        loopTokenRef.current += 1
+      }
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+    }
+  }, [uiStage, activeStream, waitForVideoReadyAndStartAi])
+
+  // Request camera stream reliably with progressive iPhone Safari constraints fallback
+  const requestCameraStream = async (desiredFacing) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      throw Object.assign(new Error('Camera access requires HTTPS and a supported browser with getUserMedia().'), { name: 'UnsupportedBrowser' })
+    }
+    const candidates = [
+      { audio: false, video: { facingMode: { ideal: desiredFacing }, width: { ideal: 720 }, height: { ideal: 960 } } },
+      { audio: false, video: { facingMode: desiredFacing } },
+      { audio: false, video: true }
+    ]
+    let lastErr = null
+    for (const constraints of candidates) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints)
+      } catch (err) {
+        lastErr = err
+        // Permission denied / not found shouldn't fall back repeatedly
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'SecurityError') {
+          throw err
+        }
+      }
+    }
+    throw lastErr || new Error('Camera unavailable')
+  }
+
+  const handleCameraErrorObj = (err) => {
+    const name = err?.name || ''
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      setCameraStatusMsg('Camera permission denied')
+      setCameraError(t('Camera permission denied. Enable Camera access in iPhone Settings → Safari → Camera (or browser site settings), then tap Retry.'))
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+      setCameraStatusMsg('Camera unavailable')
+      setCameraError(t('Requested camera lens is unavailable on this device.'))
+    } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+      setCameraStatusMsg('Camera busy')
+      setCameraError(t('Camera is in use by another app or tab. Close it and tap Retry.'))
+    } else if (name === 'SecurityError' || name === 'UnsupportedBrowser') {
+      setCameraStatusMsg('HTTPS required')
+      setCameraError(t('Live camera requires a secure HTTPS connection and Safari/Chrome browser.'))
+    } else {
+      setCameraStatusMsg('Camera error')
+      setCameraError(err?.message || t('Unable to initialize camera.'))
+    }
+  }
+
+  // Initial Start from Setup screen
+  const startLiveCameraSession = async (chosenFacing = facingMode) => {
+    if (!exercise || !exercise.cameraReady || cameraBusyRef.current) return
+    cameraBusyRef.current = true
+    setCameraError(null)
+    setBgInterrupted(false)
+    setNeedsManualPlay(false)
+    setCameraStatusMsg('Waiting for camera permission...')
+    setModelStatusMsg(landmarkerRef.current ? 'Ready' : 'Pending video frames')
+    setPoseStatusMsg('Waiting for video frames...')
+    setVideoDims('—')
+    setTrackState('requesting')
+    setFramesProcessed(0)
+    setLiveFps(null)
+    setConfidencePct(null)
+
+    const freshCtrl = createAiWorkoutController({
+      exerciseId: exercise.id,
+      exerciseName: exercise.name,
+      mode: exercise.mode,
+      targetSets,
+      targetReps,
+      targetDurationSec,
+      restSec
+    })
+    freshCtrl.status = 'ready'
+    setCtrl(freshCtrl)
+    ctrlRef.current = freshCtrl
+    sessionIdRef.current = 'aiw_' + uid()
+    smootherRef.current.reset()
+    lastCentroidRef.current = null
+    stableReadyFramesRef.current = 0
+    lastDetectTsRef.current = 0
+
+    // Release any lingering prior stream BEFORE requesting new stream
+    releaseCameraStream()
+    setUiStage('live')
+
+    try {
+      const stream = await requestCameraStream(chosenFacing)
+      if (unmountedRef.current) {
+        stream.getTracks().forEach(tr => { try { tr.stop() } catch {} })
+        return
+      }
+      streamRef.current = stream
+      setActiveStream(stream)
+    } catch (err) {
+      releaseCameraStream()
+      setUiStage('setup')
+      handleCameraErrorObj(err)
+    } finally {
+      cameraBusyRef.current = false
+    }
+  }
+
+  // Reliable live Front <-> Rear camera switch (preserves active workout sets/reps!)
+  const handleSwitchCamera = async () => {
+    if (cameraBusyRef.current || switchingCamera) return
+    const nextFacing = facingMode === 'user' ? 'environment' : 'user'
+    cameraBusyRef.current = true
+    setSwitchingCamera(true)
+    setCameraError(null)
+    setCameraStatusMsg(`Switching to ${nextFacing === 'user' ? 'Front' : 'Rear'} camera...`)
+    setVideoDims('—')
+    setLiveFps(null)
+    setConfidencePct(null)
+    smootherRef.current.reset()
+    lastCentroidRef.current = null
+
+    try {
+      releaseCameraStream()
+      // Give iOS WebKit hardware 120ms to release previous AVCaptureSession cleanly
+      await new Promise(r => setTimeout(r, 120))
+      const stream = await requestCameraStream(nextFacing)
+      if (unmountedRef.current) {
+        stream.getTracks().forEach(tr => { try { tr.stop() } catch {} })
+        return
+      }
+      setFacingMode(nextFacing)
+      streamRef.current = stream
+      setActiveStream(stream)
+    } catch (err) {
+      handleCameraErrorObj(err)
+    } finally {
+      cameraBusyRef.current = false
+      setSwitchingCamera(false)
+    }
+  }
+
+  const handleRetryCamera = async () => {
+    if (cameraBusyRef.current) return
+    cameraBusyRef.current = true
+    setCameraError(null)
+    setBgInterrupted(false)
+    setNeedsManualPlay(false)
+    setCameraStatusMsg('Reconnecting camera...')
+    try {
+      releaseCameraStream()
+      await new Promise(r => setTimeout(r, 120))
+      const stream = await requestCameraStream(facingMode)
+      if (unmountedRef.current) {
+        stream.getTracks().forEach(tr => { try { tr.stop() } catch {} })
+        return
+      }
+      streamRef.current = stream
+      setActiveStream(stream)
+      if (ctrlRef.current.status === 'paused') {
+        setCtrl(prev => ({ ...prev, status: 'tracking' }))
+      }
+    } catch (err) {
+      handleCameraErrorObj(err)
+    } finally {
+      cameraBusyRef.current = false
     }
   }
 
   const handlePauseToggle = async () => {
-    if (ctrl.status === 'tracking' || ctrl.status === 'countdown') {
-      stopCameraAndLoop()
+    if (ctrl.status === 'tracking' || ctrl.status === 'countdown' || ctrl.status === 'ready') {
+      releaseCameraStream()
       setCtrl(prev => ({ ...prev, status: 'paused' }))
+      setCameraStatusMsg('Paused (camera stopped)')
     } else if (ctrl.status === 'paused') {
-      // Re-acquire stream without losing accumulated sets & reps
-      setBgInterrupted(false)
-      setUiStage('loading_model')
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 } }
-        })
-        streamRef.current = stream
-        setUiStage('live')
-        setCtrl(prev => ({ ...prev, status: 'tracking' }))
-        requestAnimationFrame(() => {
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream
-            videoRef.current.play().catch(() => {})
-          }
-          // Trigger fresh loop
-          startResumeLoop()
-        })
-      } catch (e) {
-        setUiStage('live')
-        setCameraError(e?.message || t('Could not resume camera'))
-      }
+      await handleRetryCamera()
     }
-  }
-
-  const startResumeLoop = () => {
-    const loop = () => {
-      if (!streamRef.current || !videoRef.current || !landmarkerRef.current) return
-      const v = videoRef.current
-      if (v.readyState >= 2 && v.videoWidth > 0 && v.currentTime !== lastVideoTimeRef.current) {
-        lastVideoTimeRef.current = v.currentTime
-        const nowMs = performance.now()
-        const epochMs = Date.now()
-        let res = null
-        try { res = landmarkerRef.current.detectForVideo(v, nowMs) } catch {}
-        const canvas = canvasRef.current
-        if (canvas) {
-          if (canvas.width !== v.videoWidth || canvas.height !== v.videoHeight) {
-            canvas.width = v.videoWidth
-            canvas.height = v.videoHeight
-          }
-          const ctx = canvas.getContext('2d')
-          const primary = selectPrimaryPose(res?.landmarks || [], lastCentroidRef.current)
-          if (primary.landmarks) {
-            lastCentroidRef.current = primary.centroid
-            const smoothed = smootherRef.current.update(primary.landmarks)
-            const readiness = evaluatePoseReadiness(smoothed, exercise.requiredLandmarks, 0.5)
-            setPoseReady(readiness.ready)
-            setPositioningHint(readiness.positioningHint)
-            setConfidencePct(Math.round(readiness.avgConfidence * 100))
-            drawPoseOverlay(ctx, smoothed, canvas.width, canvas.height, { highlightJoints: exercise.highlightJoints, poseReady: readiness.ready })
-            if (ctrlRef.current.status === 'tracking' && readiness.ready) {
-              const out = exercise.detect(ctrlRef.current.detectorState, smoothed, epochMs)
-              setFormCue(out.formCue || '')
-              if (out.romPct != null) setRomPct(out.romPct)
-              setCtrl(prev => applyDetectorOutput(prev, out, epochMs, readiness.avgConfidence))
-            }
-          }
-        }
-      }
-      rafRef.current = requestAnimationFrame(loop)
-    }
-    rafRef.current = requestAnimationFrame(loop)
   }
 
   const handleFinishNow = () => {
-    stopCameraAndLoop()
+    releaseCameraStream()
     setCtrl(prev => ({ ...prev, endedAt: prev.endedAt || Date.now() }))
     setUiStage('summary')
+  }
+
+  const handleManualPlayTap = async () => {
+    const v = videoRef.current
+    if (!v || !streamRef.current) return
+    try {
+      v.muted = true
+      v.playsInline = true
+      await v.play()
+      setNeedsManualPlay(false)
+      waitForVideoReadyAndStartAi(v, streamRef.current, loopTokenRef.current)
+    } catch (err) {
+      handleCameraErrorObj(err)
+    }
   }
 
   const persistSessionPayload = async (payload) => {
@@ -496,7 +784,7 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
   }
 
   const handleSafeClose = () => {
-    stopCameraAndLoop()
+    releaseCameraStream()
     if (onClose) onClose()
   }
 
@@ -577,6 +865,341 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
   const currentTotalReps = getCurrentSetTotalReps(ctrl)
   const currentHoldSec = Math.floor((ctrl.holdMsInSet || 0) / 1000)
   const previewSummary = uiStage === 'summary' ? summarizeAiWorkoutSession(ctrl, Date.now()) : null
+  const isSideProfile = /side/i.test(exercise.cameraAngle || '')
+
+  // LIVE FULLSCREEN CAMERA MODE (rendered via Portal into document.body to bypass .sheet backdrop-filter/transform compositing quirks on iOS Safari)
+  if (uiStage === 'live') {
+    const heroCountStr = exercise.mode === 'hold'
+      ? `${currentHoldSec}s`
+      : formatTwoDigits(currentTotalReps)
+
+    const remainingVal = exercise.mode === 'hold'
+      ? `${Math.max(0, ctrl.targetDurationSec - currentHoldSec)}s`
+      : Math.max(0, ctrl.targetReps - currentTotalReps)
+
+    const liveViewport = (
+      <div
+        data-nodrag="true"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 1200,
+          background: '#09090B',
+          color: '#F5F5F5',
+          display: 'flex',
+          flexDirection: 'column',
+          height: '100dvh',
+          paddingTop: 'env(safe-area-inset-top, 8px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 10px)',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Camera Preview Stage (takes majority of iPhone viewport height with zero crop!) */}
+        <div style={{ position: 'relative', flex: '1 1 auto', minHeight: 280, background: '#000000', overflow: 'hidden' }}>
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            autoPlay
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'contain',
+              background: '#000000',
+              transform: facingMode === 'user' ? 'scaleX(-1) translateZ(0)' : 'translateZ(0)',
+              WebkitTransform: facingMode === 'user' ? 'scaleX(-1) translateZ(0)' : 'translateZ(0)',
+              zIndex: 1
+            }}
+          />
+
+          <canvas
+            ref={canvasRef}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'contain',
+              pointerEvents: 'none',
+              transform: facingMode === 'user' ? 'scaleX(-1) translateZ(0)' : 'translateZ(0)',
+              WebkitTransform: facingMode === 'user' ? 'scaleX(-1) translateZ(0)' : 'translateZ(0)',
+              zIndex: 2
+            }}
+          />
+
+          {/* UPPER OVERLAY: LARGE HIGH-CONTRAST LIVE REP COUNTER + TOP CONTROLS */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: 12,
+              right: 12,
+              zIndex: 4,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              pointerEvents: 'none'
+            }}
+          >
+            {/* Prominent Large Numerical Rep / Hold Counter */}
+            <div
+              aria-live="polite"
+              aria-label={t('Live rep count')}
+              style={{
+                background: 'rgba(9, 9, 11, 0.78)',
+                border: '1.5px solid rgba(255, 255, 255, 0.35)',
+                borderRadius: 16,
+                padding: '6px 14px 8px',
+                minWidth: 96,
+                textAlign: 'center',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.55)'
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 'clamp(48px, 13vw, 76px)',
+                  fontWeight: 900,
+                  lineHeight: 0.96,
+                  color: '#FFFFFF',
+                  fontVariantNumeric: 'tabular-nums',
+                  letterSpacing: '-0.03em'
+                }}
+              >
+                {heroCountStr}
+              </div>
+              <div style={{ fontSize: 10, fontWeight: 800, color: '#D4D4D8', letterSpacing: '0.06em', marginTop: 4, textTransform: 'uppercase' }}>
+                {exercise.mode === 'hold' ? `${t('Hold')} / ${ctrl.targetDurationSec}s` : `${t('Reps')} / ${ctrl.targetReps}`}
+              </div>
+            </div>
+
+            {/* Right Controls & Visibility Status */}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, pointerEvents: 'auto' }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {facingSupported && (
+                  <button
+                    type="button"
+                    onClick={handleSwitchCamera}
+                    disabled={switchingCamera}
+                    aria-label={t('Switch camera')}
+                    style={{
+                      background: 'rgba(24, 24, 28, 0.88)',
+                      border: '1px solid rgba(255,255,255,0.28)',
+                      color: '#FFFFFF',
+                      borderRadius: 9999,
+                      padding: '6px 11px',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5
+                    }}
+                  >
+                    <Icon name="shuffle" size={12} />
+                    <span>{facingMode === 'user' ? t('Front') : t('Rear')}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowDiagnostics(d => !d)}
+                  style={{
+                    background: 'rgba(24, 24, 28, 0.88)',
+                    border: '1px solid rgba(255,255,255,0.22)',
+                    color: '#D4D4D8',
+                    borderRadius: 9999,
+                    padding: '6px 10px',
+                    fontSize: 11,
+                    fontWeight: 700
+                  }}
+                >
+                  {showDiagnostics ? t('Hide Info') : t('Debug')}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSafeClose}
+                  aria-label={t('Close AI camera tracker')}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 9999,
+                    background: 'rgba(24, 24, 28, 0.88)',
+                    border: '1px solid rgba(255,255,255,0.28)',
+                    color: '#FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  <Icon name="xmark" size={15} />
+                </button>
+              </div>
+
+              <div
+                style={{
+                  background: 'rgba(9,9,11,0.82)',
+                  border: `1px solid ${poseReady ? '#FFFFFF' : '#71717A'}`,
+                  color: poseReady ? '#FFFFFF' : '#D4D4D8',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '4px 10px',
+                  borderRadius: 9999,
+                  maxWidth: 210,
+                  textAlign: 'right'
+                }}
+              >
+                {poseReady ? t('Body detected') : t(poseStatusMsg)}
+              </div>
+            </div>
+          </div>
+
+          {/* Honest Diagnostic / Recovery Overlay when frames aren't live yet OR error OR manual play needed */}
+          {(cameraError || needsManualPlay || framesProcessed === 0) && ctrl.status !== 'paused' && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 12,
+                right: 12,
+                bottom: 12,
+                zIndex: 4,
+                background: 'rgba(9, 9, 11, 0.86)',
+                border: `1px solid ${cameraError ? '#EF4444' : '#52525B'}`,
+                borderRadius: 12,
+                padding: '10px 12px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10
+              }}
+            >
+              <div style={{ fontSize: 12, color: cameraError ? '#FCA5A5' : '#F5F5F5' }}>
+                <strong style={{ display: 'block', marginBottom: 2 }}>{t(exercise.name)} · {t(cameraStatusMsg)}</strong>
+                <span style={{ fontSize: 11, color: '#D4D4D8' }}>
+                  {cameraError || (framesProcessed === 0 ? `${t('Model')}: ${modelStatusMsg}` : positioningHint)}
+                </span>
+              </div>
+
+              {needsManualPlay ? (
+                <Button variant="acc" size="small" onClick={handleManualPlayTap}>
+                  {t('Tap to Play Video')}
+                </Button>
+              ) : (
+                <Button variant="secondary" size="small" onClick={handleRetryCamera}>
+                  {t('Retry')}
+                </Button>
+              )}
+            </div>
+          )}
+
+          {/* Background Interruption Banner */}
+          {bgInterrupted && (
+            <div style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 5, background: 'rgba(24,24,28,0.92)', border: '1px solid #F59E0B', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#FDE68A' }}>
+              {t('Camera stream interrupted when app left foreground. Tap Resume to restart live camera.')}
+            </div>
+          )}
+
+          {/* Multi-Person Banner */}
+          {multiPersonWarn && !cameraError && (
+            <div style={{ position: 'absolute', left: 12, bottom: 12, zIndex: 4, background: 'rgba(9,9,11,0.82)', border: '1px solid #52525B', borderRadius: 8, padding: '4px 9px', fontSize: 10, color: '#E4E4E7' }}>
+              {t('Multiple people detected — locking centered athlete')}
+            </div>
+          )}
+
+          {/* Start Countdown Overlay */}
+          {ctrl.status === 'countdown' && (
+            <div style={{ position: 'absolute', inset: 0, zIndex: 5, background: 'rgba(9,9,11,0.58)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: '#D4D4D8', textTransform: 'uppercase' }}>{t('Get Ready')}</div>
+              <div style={{ fontSize: 78, fontWeight: 900, color: '#FFFFFF', lineHeight: 1 }}>{countdownVal}</div>
+            </div>
+          )}
+
+          {/* Set Complete & Rest Countdown Overlay */}
+          {ctrl.status === 'resting' && (
+            <div style={{ position: 'absolute', inset: 0, zIndex: 5, background: 'rgba(9,9,11,0.86)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center' }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: '#A1A1AA', textTransform: 'uppercase' }}>
+                {t('Set {0} Complete — Rest', ctrl.completedSets.length)}
+              </div>
+              <div style={{ fontSize: 56, fontWeight: 900, color: '#FFFFFF', margin: '4px 0', fontVariantNumeric: 'tabular-nums' }}>
+                {formatClock(ctrl.restRemainingSec)}
+              </div>
+              <Button
+                variant="acc"
+                onClick={() => setCtrl(prev => ({ ...prev, status: 'tracking', restRemainingSec: 0, restStartedAt: null, detectorState: {} }))}
+                style={{ marginTop: 10, padding: '10px 18px', fontSize: 13 }}
+              >
+                {t('Start Set {0} Now', ctrl.currentSet)}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* LOWER CONTROL DOCK (Compact Monochrome HUD + Set Info + Controls) */}
+        <div style={{ background: '#111114', borderTop: '1px solid #27272A', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {/* Secondary Set / Target / Remaining Bar + Form Cue */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span><span style={{ color: '#9CA3AF' }}>{t('Set')}:</span> <strong style={{ color: '#FFFFFF' }}>{ctrl.currentSet}/{ctrl.targetSets}</strong></span>
+              <span><span style={{ color: '#9CA3AF' }}>{t('Target')}:</span> <strong style={{ color: '#FFFFFF' }}>{exercise.mode === 'hold' ? `${ctrl.targetDurationSec}s` : ctrl.targetReps}</strong></span>
+              <span><span style={{ color: '#9CA3AF' }}>{t('Left')}:</span> <strong style={{ color: '#D4D4D8' }}>{remainingVal}</strong></span>
+            </div>
+
+            <span style={{ color: '#F5F5F5', fontWeight: 700, fontSize: 11, textAlign: 'right' }}>
+              {exercise.mode === 'alternating_reps'
+                ? `L:${ctrl.leftCountInSet} · R:${ctrl.rightCountInSet}`
+                : `${t('ROM')} ${romPct}%`}
+            </span>
+          </div>
+
+          <div style={{ fontSize: 12, color: poseReady ? '#F5F5F5' : '#D4D4D8', fontWeight: 600, background: '#18181C', border: '1px solid #27272A', borderRadius: 8, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span>{formCue || positioningHint}</span>
+            {exercise.mode !== 'hold' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <span style={{ fontSize: 10, color: '#A1A1AA' }}>AI:{ctrl.aiRepsInSet} {ctrl.manualAdjustInSet !== 0 ? `M:${ctrl.manualAdjustInSet > 0 ? `+${ctrl.manualAdjustInSet}` : ctrl.manualAdjustInSet}` : ''}</span>
+                <button type="button" onClick={() => setCtrl(prev => applyManualRepAdjustment(prev, -1))} style={{ width: 24, height: 22, borderRadius: 5, background: '#242429', border: '1px solid #3F3F46', color: '#F5F5F5', fontSize: 12, fontWeight: 800 }}>−</button>
+                <button type="button" onClick={() => setCtrl(prev => applyManualRepAdjustment(prev, 1))} style={{ width: 24, height: 22, borderRadius: 5, background: '#242429', border: '1px solid #3F3F46', color: '#F5F5F5', fontSize: 12, fontWeight: 800 }}>+</button>
+              </div>
+            )}
+          </div>
+
+          {/* Transparent Diagnostic Readout for Real-Device Verification */}
+          {showDiagnostics && (
+            <div style={{ fontSize: 10, color: '#A1A1AA', display: 'flex', flexWrap: 'wrap', gap: '4px 10px', padding: '2px 4px' }}>
+              <span>Cam: <strong style={{ color: '#E4E4E7' }}>{cameraStatusMsg}</strong></span>
+              <span>Lens: <strong style={{ color: '#E4E4E7' }}>{facingMode === 'user' ? 'Front' : 'Rear'}</strong></span>
+              <span>Res: <strong style={{ color: '#E4E4E7' }}>{videoDims}</strong></span>
+              <span>Track: <strong style={{ color: '#E4E4E7' }}>{trackState}</strong></span>
+              <span>Model: <strong style={{ color: '#E4E4E7' }}>{modelStatusMsg}</strong></span>
+              <span>FPS: <strong style={{ color: '#E4E4E7' }}>{liveFps != null ? liveFps : '—'}</strong></span>
+              <span>Conf: <strong style={{ color: '#E4E4E7' }}>{confidencePct != null ? `${confidencePct}%` : '—'}</strong></span>
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="secondary" onClick={handlePauseToggle} style={{ flex: 1 }}>
+              {ctrl.status === 'paused' ? `▶ ${t('Resume')}` : `⏸ ${t('Pause')}`}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => setCtrl(prev => completeCurrentSet(prev, Date.now(), 'manual_set_complete'))}
+              style={{ flex: 1 }}
+            >
+              {t('Complete Set')}
+            </Button>
+            <Button variant="acc" onClick={handleFinishNow} style={{ flex: 1 }}>
+              ■ {t('Finish')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+
+    return (typeof document !== 'undefined' && document.body)
+      ? createPortal(liveViewport, document.body)
+      : liveViewport
+  }
 
   return (
     <div style={{ padding: '4px 4px 18px', maxWidth: 480, margin: '0 auto', color: '#F5F5F5' }}>
@@ -612,13 +1235,18 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
             </div>
           )}
 
-          {/* Camera Placement Guide */}
+          {/* Camera Placement Guide + Orientation Recommendation */}
           <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 12, padding: '12px 14px' }}>
             <div style={{ fontSize: 11, fontWeight: 800, color: '#FFFFFF', textTransform: 'uppercase', marginBottom: 4 }}>
               {t('Camera Placement Guide')}
             </div>
             <div style={{ fontSize: 12, color: '#D4D4D8', lineHeight: 1.45 }}>
               {t(exercise.placementGuide)}
+            </div>
+            <div style={{ fontSize: 11, color: '#A1A1AA', marginTop: 6 }}>
+              {isSideProfile
+                ? t('Orientation Tip: Landscape orientation works best for wide side-on floor exercises.')
+                : t('Orientation Tip: Portrait mode fits full head-to-ankle framing cleanly.')}
             </div>
           </div>
 
@@ -729,192 +1357,6 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
           >
             <Icon name="camera" size={15} /> {t('Allow Camera & Start')}
           </Button>
-        </div>
-      )}
-
-      {/* LOADING MODEL */}
-      {uiStage === 'loading_model' && (
-        <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 14, padding: '36px 20px', textAlign: 'center' }}>
-          <div className="simple-loading-spinner" style={{ margin: '0 auto 12px' }} />
-          <div style={{ fontSize: 14, fontWeight: 800, color: '#FFFFFF' }}>{t('Initializing Pose Engine & Camera...')}</div>
-          <div style={{ fontSize: 11, color: '#A1A1AA', marginTop: 4 }}>{t('Running locally via MediaPipe WebAssembly')}</div>
-        </div>
-      )}
-
-      {/* LIVE TRACKING VIEWPORT */}
-      {uiStage === 'live' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {bgInterrupted && (
-            <div style={{ background: '#242429', border: '1px solid #F59E0B', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#FDE68A' }}>
-              {t('Camera paused safely when browser left foreground. Tap Resume when ready.')}
-            </div>
-          )}
-
-          {multiPersonWarn && (
-            <div style={{ background: '#242429', border: '1px solid #52525B', borderRadius: 10, padding: '6px 10px', fontSize: 11, color: '#E4E4E7' }}>
-              {t('Multiple people in view — locked onto primary centered athlete.')}
-            </div>
-          )}
-
-          {/* Camera Stage with Skeleton Canvas Overlay */}
-          <div style={{ position: 'relative', borderRadius: 14, overflow: 'hidden', background: '#09090B', border: '1px solid #303036', aspectRatio: '3 / 4', maxHeight: 360, width: '100%' }}>
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              autoPlay
-              style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                transform: facingMode === 'user' ? 'scaleX(-1)' : 'none'
-              }}
-            />
-            <canvas
-              ref={canvasRef}
-              style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                pointerEvents: 'none',
-                transform: facingMode === 'user' ? 'scaleX(-1)' : 'none'
-              }}
-            />
-
-            {/* Top HUD Pill */}
-            <div style={{ position: 'absolute', top: 10, left: 10, right: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-              <span style={{
-                background: 'rgba(9,9,11,0.82)',
-                border: `1px solid ${poseReady ? '#FFFFFF' : '#71717A'}`,
-                color: poseReady ? '#FFFFFF' : '#D4D4D8',
-                fontSize: 10,
-                fontWeight: 700,
-                padding: '4px 8px',
-                borderRadius: 9999
-              }}>
-                {poseReady ? t('Body Locked') : t(positioningHint)}
-              </span>
-
-              <span style={{ background: 'rgba(9,9,11,0.82)', border: '1px solid #303036', color: '#A1A1AA', fontSize: 10, padding: '4px 8px', borderRadius: 9999 }}>
-                {confidencePct}% conf · {liveFps} fps
-              </span>
-            </div>
-
-            {/* Countdown or Rest Overlay */}
-            {ctrl.status === 'countdown' && (
-              <div style={{ position: 'absolute', inset: 0, background: 'rgba(9,9,11,0.68)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#D4D4D8', textTransform: 'uppercase' }}>{t('Get Set')}</div>
-                <div style={{ fontSize: 56, fontWeight: 900, color: '#FFFFFF' }}>{countdownVal}</div>
-              </div>
-            )}
-
-            {ctrl.status === 'resting' && (
-              <div style={{ position: 'absolute', inset: 0, background: 'rgba(9,9,11,0.82)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center' }}>
-                <div style={{ fontSize: 12, fontWeight: 800, color: '#A1A1AA', textTransform: 'uppercase' }}>
-                  {t('Set {0} Complete — Rest', ctrl.completedSets.length)}
-                </div>
-                <div style={{ fontSize: 48, fontWeight: 900, color: '#FFFFFF', margin: '4px 0', fontVariantNumeric: 'tabular-nums' }}>
-                  {formatClock(ctrl.restRemainingSec)}
-                </div>
-                <Button
-                  variant="acc"
-                  onClick={() => setCtrl(prev => ({ ...prev, status: 'tracking', restRemainingSec: 0, restStartedAt: null, detectorState: {} }))}
-                  style={{ marginTop: 8, padding: '8px 16px', fontSize: 12 }}
-                >
-                  {t('Start Set {0} Now', ctrl.currentSet)}
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {/* Monochrome Counters Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-            <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 12, padding: '10px 8px', textAlign: 'center' }}>
-              <div style={{ fontSize: 10, color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase' }}>
-                {exercise.mode === 'hold' ? t('Hold Time') : t('Live Reps')}
-              </div>
-              <div style={{ fontSize: 24, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.15 }}>
-                {exercise.mode === 'hold'
-                  ? `${currentHoldSec}s`
-                  : currentTotalReps}
-                <span style={{ fontSize: 12, color: '#71717A', fontWeight: 700 }}>
-                  /{exercise.mode === 'hold' ? `${ctrl.targetDurationSec}s` : ctrl.targetReps}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 12, padding: '10px 8px', textAlign: 'center' }}>
-              <div style={{ fontSize: 10, color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase' }}>{t('Set')}</div>
-              <div style={{ fontSize: 24, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.15 }}>
-                {ctrl.currentSet}<span style={{ fontSize: 12, color: '#71717A', fontWeight: 700 }}>/{ctrl.targetSets}</span>
-              </div>
-            </div>
-
-            <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 12, padding: '10px 8px', textAlign: 'center' }}>
-              <div style={{ fontSize: 10, color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase' }}>{t('Remaining')}</div>
-              <div style={{ fontSize: 24, fontWeight: 900, color: '#D4D4D8', lineHeight: 1.15 }}>
-                {exercise.mode === 'hold'
-                  ? `${Math.max(0, ctrl.targetDurationSec - currentHoldSec)}s`
-                  : Math.max(0, ctrl.targetReps - currentTotalReps)}
-              </div>
-            </div>
-          </div>
-
-          {/* Form Feedback & Alternating Count Bar */}
-          <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 10, padding: '9px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-            <span style={{ color: '#F5F5F5', fontWeight: 700 }}>{formCue || t(positioningHint)}</span>
-            {exercise.mode === 'alternating_reps' ? (
-              <span style={{ color: '#A1A1AA', fontSize: 11 }}>L: {ctrl.leftCountInSet} · R: {ctrl.rightCountInSet}</span>
-            ) : (
-              <span style={{ color: '#A1A1AA', fontSize: 11 }}>{t('ROM')}: {romPct}%</span>
-            )}
-          </div>
-
-          {/* Transparent Manual Rep Audit Correction */}
-          {exercise.mode !== 'hold' && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#111114', border: '1px solid #27272A', borderRadius: 10, padding: '7px 12px', fontSize: 11 }}>
-              <span style={{ color: '#A1A1AA' }}>
-                {t('AI Counted:')} <strong style={{ color: '#FFFFFF' }}>{ctrl.aiRepsInSet}</strong> · {t('Manual Adjust:')} <strong style={{ color: '#FFFFFF' }}>{ctrl.manualAdjustInSet >= 0 ? `+${ctrl.manualAdjustInSet}` : ctrl.manualAdjustInSet}</strong>
-              </span>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  type="button"
-                  onClick={() => setCtrl(prev => applyManualRepAdjustment(prev, -1))}
-                  style={{ width: 28, height: 26, borderRadius: 6, background: '#242429', border: '1px solid #303036', color: '#F5F5F5', fontWeight: 800 }}
-                >
-                  −1
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCtrl(prev => applyManualRepAdjustment(prev, 1))}
-                  style={{ width: 28, height: 26, borderRadius: 6, background: '#242429', border: '1px solid #303036', color: '#F5F5F5', fontWeight: 800 }}
-                >
-                  +1
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Action Controls */}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button variant="secondary" onClick={handlePauseToggle} style={{ flex: 1 }}>
-              {ctrl.status === 'paused' ? `▶ ${t('Resume')}` : `⏸ ${t('Pause')}`}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => setCtrl(prev => completeCurrentSet(prev, Date.now(), 'manual_set_complete'))}
-              style={{ flex: 1 }}
-            >
-              {t('Complete Set')}
-            </Button>
-            <Button variant="acc" onClick={handleFinishNow} style={{ flex: 1 }}>
-              ■ {t('Finish')}
-            </Button>
-          </div>
         </div>
       )}
 

@@ -552,9 +552,10 @@ describe('IRONX — AI Camera Pose Engine, Exercise State Machines & Integration
     expect(unsupHtml).toContain('AI Camera Counting Unavailable')
     expect(unsupHtml).toContain('Save Manual Log')
 
-    // Supported exercise displays iOS foreground tip, sets/reps config & camera permission CTA
+    // Supported exercise displays iOS foreground tip, orientation tip, sets/reps config & camera permission CTA
     const squatCamHtml = renderToString(<AiCameraWorkout exerciseId="squats" />)
     expect(squatCamHtml).toContain('Camera Placement Guide')
+    expect(squatCamHtml).toContain('Orientation Tip:')
     expect(squatCamHtml).toContain('iPhone Safari PWA Notice:')
     expect(squatCamHtml).toContain('Allow Camera &amp; Start')
 
