@@ -64,6 +64,7 @@ export const DEF = {
   workoutTemplates: [],
   cardioLogs: [],
   aiWorkoutSessions: [],
+  fatLossProgram: null,
   bgTheme: 'liquid-glass',
   goldShade: '#E8B477',
   bronzeShade: '#C58A53',
@@ -666,6 +667,12 @@ export const useStore = create((set, get) => {
       get().update(s => {
         s.aiWorkoutSessions = (s.aiWorkoutSessions || []).filter(x => x.id !== id)
       })
+    },
+    setFatLossProgram(program) {
+      get().update(s => {
+        s.fatLossProgram = program || null
+      })
+      return program
     },
 
     isGuest: () => typeof localStorage !== 'undefined' && localStorage.getItem('gym_guest') === '1',

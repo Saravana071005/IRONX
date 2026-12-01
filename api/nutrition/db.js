@@ -316,6 +316,23 @@ export function getDb() {
       );
       CREATE INDEX IF NOT EXISTS idx_ai_workouts_user_date ON ai_workout_sessions(user_id, date DESC, created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS fat_loss_programs (
+        user_id TEXT PRIMARY KEY,
+        program_start_date TEXT NOT NULL,
+        duration_days INTEGER DEFAULT 30,
+        starting_weight_kg REAL,
+        custom_target_kg REAL,
+        onboarding_json TEXT,
+        body_fat_chart_data_url TEXT,
+        body_fat_estimate_json TEXT,
+        body_fat_history_json TEXT,
+        daily_checkins_json TEXT,
+        daily_plans_json TEXT,
+        completed_days_json TEXT,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
     `);
     try {
       db.exec("ALTER TABLE meal_logs ADD COLUMN notes TEXT");
@@ -3060,4 +3077,139 @@ export function getLatestWeeklyNutritionReview(userId) {
   } catch {
     return null;
   }
+}
+
+/* ==================== 30-Day Adaptive Fat-Loss Coach ==================== */
+function safeParseJson(str, fallback) {
+  if (!str) return fallback;
+  try { return JSON.parse(str); } catch { return fallback; }
+}
+
+function hydrateFatLossProgramRow(row) {
+  if (!row) return null;
+  return {
+    userId: row.user_id,
+    programStartDate: row.program_start_date,
+    durationDays: Number(row.duration_days) || 30,
+    startingWeightKg: row.starting_weight_kg != null ? Number(row.starting_weight_kg) : null,
+    customTargetKg: row.custom_target_kg != null ? Number(row.custom_target_kg) : null,
+    onboarding: safeParseJson(row.onboarding_json, {}),
+    bodyFatChartDataUrl: row.body_fat_chart_data_url || null,
+    bodyFatEstimate: safeParseJson(row.body_fat_estimate_json, null),
+    bodyFatHistory: safeParseJson(row.body_fat_history_json, []),
+    dailyCheckins: safeParseJson(row.daily_checkins_json, {}),
+    dailyPlans: safeParseJson(row.daily_plans_json, {}),
+    completedDays: safeParseJson(row.completed_days_json, {}),
+    updatedAt: row.updated_at,
+    createdAt: row.created_at
+  };
+}
+
+export function getFatLossProgram(userId) {
+  if (!userId) return null;
+  const d = getDb();
+  if (!d) return null;
+  try {
+    const row = d.prepare("SELECT * FROM fat_loss_programs WHERE user_id = ?").get(userId);
+    return hydrateFatLossProgramRow(row);
+  } catch {
+    return null;
+  }
+}
+
+export function saveFatLossProgram(userId, programData = {}) {
+  if (!userId || !programData || typeof programData !== 'object') return null;
+  const d = getDb();
+  if (!d) return null;
+
+  const existing = getFatLossProgram(userId);
+  const now = new Date().toISOString();
+  const programStartDate = String(
+    programData.programStartDate || programData.program_start_date || existing?.programStartDate || now.slice(0, 10)
+  ).slice(0, 10);
+  const durationDays = Math.max(7, Math.min(90, Math.round(Number(programData.durationDays || existing?.durationDays || 30))));
+
+  const rawStartW = programData.startingWeightKg !== undefined ? programData.startingWeightKg : existing?.startingWeightKg;
+  const startingWeightKg = rawStartW != null && Number.isFinite(Number(rawStartW)) ? Math.round(Number(rawStartW) * 100) / 100 : null;
+
+  const rawCustomTgt = programData.customTargetKg !== undefined ? programData.customTargetKg : existing?.customTargetKg;
+  const customTargetKg = rawCustomTgt != null && rawCustomTgt !== '' && Number.isFinite(Number(rawCustomTgt))
+    ? Math.round(Number(rawCustomTgt) * 100) / 100
+    : null;
+
+  const onboarding = programData.onboarding !== undefined
+    ? { ...(existing?.onboarding || {}), ...(programData.onboarding || {}) }
+    : (existing?.onboarding || {});
+
+  const bodyFatChartDataUrl = programData.bodyFatChartDataUrl !== undefined
+    ? (programData.bodyFatChartDataUrl ? String(programData.bodyFatChartDataUrl).slice(0, 2000000) : null)
+    : (existing?.bodyFatChartDataUrl || null);
+
+  const bodyFatEstimate = programData.bodyFatEstimate !== undefined
+    ? programData.bodyFatEstimate
+    : (existing?.bodyFatEstimate || null);
+
+  const bodyFatHistory = programData.bodyFatHistory !== undefined
+    ? (Array.isArray(programData.bodyFatHistory) ? programData.bodyFatHistory : [])
+    : (existing?.bodyFatHistory || []);
+
+  const dailyCheckins = programData.dailyCheckins !== undefined
+    ? { ...(existing?.dailyCheckins || {}), ...(programData.dailyCheckins || {}) }
+    : (existing?.dailyCheckins || {});
+
+  const dailyPlans = programData.dailyPlans !== undefined
+    ? { ...(existing?.dailyPlans || {}), ...(programData.dailyPlans || {}) }
+    : (existing?.dailyPlans || {});
+
+  const completedDays = programData.completedDays !== undefined
+    ? { ...(existing?.completedDays || {}), ...(programData.completedDays || {}) }
+    : (existing?.completedDays || {});
+
+  const createdAt = existing?.createdAt || now;
+
+  d.prepare(`
+    INSERT INTO fat_loss_programs (
+      user_id, program_start_date, duration_days, starting_weight_kg, custom_target_kg,
+      onboarding_json, body_fat_chart_data_url, body_fat_estimate_json, body_fat_history_json,
+      daily_checkins_json, daily_plans_json, completed_days_json, updated_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      program_start_date = excluded.program_start_date,
+      duration_days = excluded.duration_days,
+      starting_weight_kg = excluded.starting_weight_kg,
+      custom_target_kg = excluded.custom_target_kg,
+      onboarding_json = excluded.onboarding_json,
+      body_fat_chart_data_url = excluded.body_fat_chart_data_url,
+      body_fat_estimate_json = excluded.body_fat_estimate_json,
+      body_fat_history_json = excluded.body_fat_history_json,
+      daily_checkins_json = excluded.daily_checkins_json,
+      daily_plans_json = excluded.daily_plans_json,
+      completed_days_json = excluded.completed_days_json,
+      updated_at = excluded.updated_at
+  `).run(
+    userId,
+    programStartDate,
+    durationDays,
+    startingWeightKg,
+    customTargetKg,
+    JSON.stringify(onboarding),
+    bodyFatChartDataUrl,
+    JSON.stringify(bodyFatEstimate),
+    JSON.stringify(bodyFatHistory),
+    JSON.stringify(dailyCheckins),
+    JSON.stringify(dailyPlans),
+    JSON.stringify(completedDays),
+    now,
+    createdAt
+  );
+
+  return getFatLossProgram(userId);
+}
+
+export function deleteFatLossProgram(userId) {
+  if (!userId) return false;
+  const d = getDb();
+  if (!d) return false;
+  const res = d.prepare("DELETE FROM fat_loss_programs WHERE user_id = ?").run(userId);
+  return res.changes > 0;
 }

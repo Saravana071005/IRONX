@@ -53,22 +53,29 @@ const glassSurface = (opacity = 0.48) => ({
   border: '1px solid rgba(255, 255, 255, 0.16)'
 })
 
-export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
-  const exercise = useMemo(() => getExerciseById(exerciseId), [exerciseId])
+export default function AiCameraWorkout({ exerciseId, coachPlan = null, onClose, onSaved }) {
+  const [queueIndex, setQueueIndex] = useState(coachPlan?.startIndex || 0)
+  const queueItems = Array.isArray(coachPlan?.exercises) ? coachPlan.exercises : null
+  const activeCoachItem = queueItems ? (queueItems[queueIndex] || null) : null
+  const effectiveExerciseId = activeCoachItem?.exerciseId || exerciseId
+  const hasNextCoachExercise = !!(queueItems && queueIndex + 1 < queueItems.length)
+  const nextCoachExercise = hasNextCoachExercise ? queueItems[queueIndex + 1] : null
+
+  const exercise = useMemo(() => getExerciseById(effectiveExerciseId), [effectiveExerciseId])
   const logAiWorkout = useStore(s => s.logAiWorkout)
   const { toast } = useUI()
 
-  // Preserved user workout configuration
-  const [targetSets, setTargetSets] = useState(exercise?.defaultSets || 3)
-  const [targetReps, setTargetReps] = useState(exercise?.defaultReps || 12)
-  const [targetDurationSec, setTargetDurationSec] = useState(exercise?.defaultDurationSec || 45)
-  const [restSec, setRestSec] = useState(exercise?.defaultRestSec ?? 45)
+  // Preserved user workout configuration (auto-seeded from adaptive coach plan if present)
+  const [targetSets, setTargetSets] = useState(activeCoachItem?.targetSets || exercise?.defaultSets || 3)
+  const [targetReps, setTargetReps] = useState(activeCoachItem?.targetReps || exercise?.defaultReps || 12)
+  const [targetDurationSec, setTargetDurationSec] = useState(activeCoachItem?.targetDurationSec || exercise?.defaultDurationSec || 45)
+  const [restSec, setRestSec] = useState(activeCoachItem?.restSec ?? exercise?.defaultRestSec ?? 45)
   const [facingMode, setFacingMode] = useState('user') // 'user' | 'environment'
   const [preferredLens, setPreferredLens] = useState('widest') // 'widest' | '0.5x' | '1x' | '1.5x'
 
   // Manual-only fallback state
-  const [manualSetsDone, setManualSetsDone] = useState(exercise?.defaultSets || 3)
-  const [manualRepsPerSet, setManualRepsPerSet] = useState(exercise?.defaultReps || 10)
+  const [manualSetsDone, setManualSetsDone] = useState(activeCoachItem?.targetSets || exercise?.defaultSets || 3)
+  const [manualRepsPerSet, setManualRepsPerSet] = useState(activeCoachItem?.targetReps || exercise?.defaultReps || 10)
 
   // Camera & lens capabilities state
   const [uiStage, setUiStage] = useState('setup') // 'setup' | 'live' | 'summary'
@@ -998,7 +1005,7 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
     }
   }
 
-  const persistSessionPayload = async (payload) => {
+  const persistSessionPayload = async (payload, advanceNext = false) => {
     if (isSavingRef.current) return
     isSavingRef.current = true
     setSaving(true)
@@ -1017,22 +1024,38 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
       const finalEntry = saved || fullPayload
       logAiWorkout(finalEntry)
       setSavedRecord(finalEntry)
-      toast(t('Saved {0} ({1} reps)', exercise.name, finalEntry.total_completed_reps))
-      if (onSaved) onSaved(finalEntry)
+      if (onSaved) await Promise.resolve(onSaved(finalEntry, activeCoachItem, queueIndex))
       revokeRecordedVideo()
-      if (onClose) onClose()
+
+      if (advanceNext && hasNextCoachExercise && nextCoachExercise) {
+        const nextEx = getExerciseById(nextCoachExercise.exerciseId)
+        setQueueIndex(q => q + 1)
+        setTargetSets(nextCoachExercise.targetSets || nextEx?.defaultSets || 3)
+        setTargetReps(nextCoachExercise.targetReps || nextEx?.defaultReps || 12)
+        setTargetDurationSec(nextCoachExercise.targetDurationSec || nextEx?.defaultDurationSec || 45)
+        setRestSec(nextCoachExercise.restSec ?? nextEx?.defaultRestSec ?? 45)
+        setManualSetsDone(nextCoachExercise.targetSets || nextEx?.defaultSets || 3)
+        setManualRepsPerSet(nextCoachExercise.targetReps || nextEx?.defaultReps || 10)
+        setSavedRecord(null)
+        setUiStage('setup')
+        sessionIdRef.current = 'aiw_' + uid()
+        toast(t('Saved {0} — next: {1}', exercise.name, nextEx?.name || nextCoachExercise.name))
+      } else {
+        toast(t('Saved {0} ({1} reps)', exercise.name, finalEntry.total_completed_reps))
+        if (onClose) onClose()
+      }
     } finally {
       isSavingRef.current = false
       setSaving(false)
     }
   }
 
-  const handleSaveAiSession = () => {
+  const handleSaveAiSession = (advanceNext = false) => {
     const summary = summarizeAiWorkoutSession(ctrlRef.current, Date.now())
-    persistSessionPayload(summary)
+    persistSessionPayload(summary, advanceNext)
   }
 
-  const handleSaveManualUnsupported = () => {
+  const handleSaveManualUnsupported = (advanceNext = false) => {
     const nowIso = new Date().toISOString()
     const sCount = Math.max(1, Number(manualSetsDone) || 1)
     const rCount = Math.max(1, Number(manualRepsPerSet) || 1)
@@ -1062,7 +1085,7 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
       total_completed_reps: sCount * rCount,
       tracking_quality: { avg_confidence: 0, total_frames: 0, avg_fps: 0, model: 'Manual Only (Camera Disabled)' },
       status: 'completed'
-    })
+    }, advanceNext)
   }
 
   const handleSafeClose = async () => {
@@ -1137,9 +1160,15 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
 
         <div style={{ display: 'flex', gap: 8 }}>
           <Button variant="secondary" onClick={handleSafeClose} style={{ flex: 1 }}>{t('Cancel')}</Button>
-          <Button variant="acc" onClick={handleSaveManualUnsupported} disabled={saving} style={{ flex: 2 }}>
-            {saving ? t('Saving...') : t('Save Manual Log')}
-          </Button>
+          {hasNextCoachExercise ? (
+            <Button variant="acc" onClick={() => handleSaveManualUnsupported(true)} disabled={saving} style={{ flex: 2 }}>
+              {saving ? t('Saving...') : t('Save & Next: {0}', nextCoachExercise.name)}
+            </Button>
+          ) : (
+            <Button variant="acc" onClick={() => handleSaveManualUnsupported(false)} disabled={saving} style={{ flex: 2 }}>
+              {saving ? t('Saving...') : t('Save Manual Log')}
+            </Button>
+          )}
         </div>
       </div>
     )
@@ -1584,13 +1613,18 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
           )}
 
           {/* Save & Finish Actions */}
-          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
             <Button variant="secondary" onClick={handleSafeClose} disabled={saving} style={{ flex: 1 }}>
               {t('Discard')}
             </Button>
-            <Button variant="acc" onClick={handleSaveAiSession} disabled={saving || !!savedRecord} style={{ flex: 2 }}>
+            <Button variant={hasNextCoachExercise ? 'secondary' : 'acc'} onClick={() => handleSaveAiSession(false)} disabled={saving || !!savedRecord} style={{ flex: 1 }}>
               {saving ? t('Saving...') : `✓ ${t('Save Workout')}`}
             </Button>
+            {hasNextCoachExercise && (
+              <Button variant="acc" onClick={() => handleSaveAiSession(true)} disabled={saving || !!savedRecord} style={{ flex: 2, minWidth: 180 }}>
+                {saving ? t('Saving...') : `${t('Save & Next')}: ${nextCoachExercise.name} →`}
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -1606,6 +1640,11 @@ export default function AiCameraWorkout({ exerciseId, onClose, onSaved }) {
     <div style={{ padding: '4px 4px 18px', maxWidth: 480, margin: '0 auto', color: '#F5F5F5' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <div>
+          {activeCoachItem && (
+            <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', color: '#D4D4D8', textTransform: 'uppercase', marginBottom: 3 }}>
+              {coachPlan?.dayHeader || t('30-Day Coach')} · {t('Exercise {0} of {1}', queueIndex + 1, queueItems.length)}
+            </div>
+          )}
           <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#FFFFFF' }}>
             {t(exercise.name)}
           </h3>

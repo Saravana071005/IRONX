@@ -16,7 +16,10 @@ import {
   getCanonicalUserNutritionGoals,
   saveAiWorkoutSession,
   getAiWorkoutHistory,
-  deleteAiWorkoutSession
+  deleteAiWorkoutSession,
+  getFatLossProgram,
+  saveFatLossProgram,
+  deleteFatLossProgram
 } from './nutrition/db.js';
 import { getMongoDb, pingMongo } from './db/mongo.js';
 import {
@@ -2023,7 +2026,8 @@ const routes = {
             mongo.collection('cardio_logs').deleteMany({ $or: [{ userId: user.id }, { user_id: user.id }] }),
             mongo.collection('ai_workout_sessions').deleteMany({ userId: user.id }),
             mongo.collection('custom_exercises').deleteMany({ userId: user.id }),
-            mongo.collection('weight_logs').deleteMany({ userId: user.id })
+            mongo.collection('weight_logs').deleteMany({ userId: user.id }),
+            mongo.collection('fat_loss_programs').deleteMany({ userId: user.id })
           ]);
         }
       } catch (e) {
@@ -2427,6 +2431,97 @@ const routes = {
     }
 
     return json(res, 200, { ok: deleted });
+  },
+
+  /* ---------- 30-Day Adaptive Fat-Loss Coach ---------- */
+  'GET /api/fat-loss/program': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          const doc = await mongo.collection('fat_loss_programs').findOne({ userId: user.id });
+          if (doc) {
+            const { _id, ...cleanDoc } = doc;
+            // Warm SQLite cache quietly while returning authoritative user-scoped Mongo doc
+            try { saveFatLossProgram(user.id, cleanDoc); } catch {}
+            return json(res, 200, { ok: true, program: cleanDoc });
+          }
+        }
+      } catch (err) {
+        console.error('Mongo fat_loss_programs get error:', err.message);
+      }
+    }
+
+    const program = getFatLossProgram(user.id);
+    return json(res, 200, { ok: true, program: program || null });
+  },
+
+  'POST /api/fat-loss/program': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+
+    const body = await readBody(req);
+    if (!body || typeof body !== 'object') {
+      return json(res, 400, { error: 'program payload object required' });
+    }
+
+    // Never trust client-supplied userId
+    const sanitized = { ...body };
+    delete sanitized.userId;
+    delete sanitized.user_id;
+    delete sanitized._id;
+
+    // Validate chart image upload if provided (strictly allow data:image/* under 2MB)
+    if (sanitized.bodyFatChartDataUrl != null) {
+      const s = String(sanitized.bodyFatChartDataUrl);
+      if (s && (!s.startsWith('data:image/') || s.length > 2_000_000)) {
+        return json(res, 400, { error: 'Invalid or oversized body-fat reference image' });
+      }
+    }
+
+    const saved = saveFatLossProgram(user.id, sanitized);
+    if (!saved) {
+      return json(res, 500, { error: 'Unable to save fat-loss program' });
+    }
+
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('fat_loss_programs').updateOne(
+            { userId: user.id },
+            { $set: { ...saved, userId: user.id } },
+            { upsert: true }
+          );
+        }
+      } catch (err) {
+        console.error('Mongo fat_loss_programs save error:', err.message);
+      }
+    }
+
+    return json(res, 200, { ok: true, program: saved });
+  },
+
+  'POST /api/fat-loss/reset': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+
+    const deleted = deleteFatLossProgram(user.id);
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('fat_loss_programs').deleteOne({ userId: user.id });
+        }
+      } catch (err) {
+        console.error('Mongo fat_loss_programs delete error:', err.message);
+      }
+    }
+
+    return json(res, 200, { ok: true, deleted });
   },
 
   /* ---------- Nutrition Engine ---------- */

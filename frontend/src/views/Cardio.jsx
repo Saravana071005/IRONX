@@ -14,6 +14,7 @@ import {
 } from '../sheets.jsx'
 import { AI_EXERCISES, AI_EXERCISE_CATEGORIES } from '../lib/aiExercises.js'
 import { POSE_MODEL_INFO } from '../lib/poseEngine.js'
+import FatLossCoachSection from '../components/FatLossCoachSection.jsx'
 
 const GPS_ACTIVITIES = [
   { id: 'Walking', label: 'Walking', icon: 'figureRun', hint: 'Pace & lap route' },
@@ -179,6 +180,9 @@ export default function Cardio() {
       {/* SECTION 1 (PRIMARY): AI HOME WORKOUT COACH */}
       {(sectionFilter === 'all' || sectionFilter === 'ai') && (
         <section aria-label={t('AI HOME WORKOUT COACH')} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* 30-Day Adaptive Fat-Loss Coach (Beginner Program) */}
+          <FatLossCoachSection aiHistory={mergedAiHistory} onAiSessionSaved={loadHistories} />
+
           <div className="card" style={{ background: '#1C1C20', border: '1px solid #303036', borderRadius: 16, padding: '16px 18px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

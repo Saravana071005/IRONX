@@ -1582,9 +1582,9 @@ export function cardioRouteDetailSheet(session) {
   ))
 }
 
-export function aiCameraWorkoutSheet(exerciseId, onSaved = null) {
+export function aiCameraWorkoutSheet(exerciseId, onSaved = null, coachPlan = null) {
   ui().openSheet(close => (
-    <AiCameraWorkout exerciseId={exerciseId} onClose={close} onSaved={onSaved} />
+    <AiCameraWorkout exerciseId={exerciseId} coachPlan={coachPlan} onClose={close} onSaved={onSaved} />
   ))
 }
 
