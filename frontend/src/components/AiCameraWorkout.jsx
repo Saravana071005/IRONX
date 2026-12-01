@@ -61,7 +61,10 @@ export default function AiCameraWorkout({ exerciseId, coachPlan = null, onClose,
   const hasNextCoachExercise = !!(queueItems && queueIndex + 1 < queueItems.length)
   const nextCoachExercise = hasNextCoachExercise ? queueItems[queueIndex + 1] : null
 
-  const exercise = useMemo(() => getExerciseById(effectiveExerciseId), [effectiveExerciseId])
+  const exercise = useMemo(
+    () => getExerciseById(effectiveExerciseId) || activeCoachItem?.manualOnlyMeta || null,
+    [effectiveExerciseId, activeCoachItem]
+  )
   const logAiWorkout = useStore(s => s.logAiWorkout)
   const { toast } = useUI()
 

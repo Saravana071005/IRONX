@@ -12,44 +12,49 @@
 
 import { getExerciseById } from './aiExercises.js'
 
+export const BODY_FAT_CHART_LEVELS = [
+  { id: 'bf_8', label: '8%', value: 8, note: 'Very lean abdominal definition' },
+  { id: 'bf_10', label: '10%', value: 10, note: 'Athletic lean midsection' },
+  { id: 'bf_15', label: '15%', value: 15, note: 'Fit with light ab definition' },
+  { id: 'bf_20', label: '20%', value: 20, note: 'Balanced everyday physique' },
+  { id: 'bf_25', label: '25%', value: 25, note: 'Moderate midsection softness' },
+  { id: 'bf_30', label: '30%', value: 30, note: 'Higher torso storage — low-impact friendly start' },
+  { id: 'bf_35', label: '35%', value: 35, note: 'Substantial torso storage — joint-friendly start' },
+  { id: 'bf_40', label: '40%', value: 40, note: 'Joint-gentle beginner pacing priority' }
+]
+
 export const BODY_FAT_RANGES = {
-  male: [
-    { id: 'm_under_12', label: 'Under 12%', note: 'Very lean / athletic visibility' },
-    { id: 'm_12_15', label: '12–15%', note: 'Lean with visible muscle definition' },
-    { id: 'm_16_19', label: '16–19%', note: 'Fit / moderate abdominal softness' },
-    { id: 'm_20_24', label: '20–24%', note: 'Average beginner fat-loss starting point' },
-    { id: 'm_25_29', label: '25–29%', note: 'Higher midsection / torso storage' },
-    { id: 'm_30_plus', label: '30%+', note: 'Substantial fat-loss runway' }
-  ],
+  male: BODY_FAT_CHART_LEVELS,
   female: [
-    { id: 'f_under_18', label: 'Under 18%', note: 'Very lean / athletic visibility' },
-    { id: 'f_18_21', label: '18–21%', note: 'Lean with clear muscle tone' },
-    { id: 'f_22_25', label: '22–25%', note: 'Fit / athletic everyday range' },
-    { id: 'f_26_30', label: '26–30%', note: 'Average beginner fat-loss starting point' },
-    { id: 'f_31_35', label: '31–35%', note: 'Moderate to higher adipose storage' },
-    { id: 'f_36_plus', label: '36%+', note: 'Substantial fat-loss runway' }
+    { id: 'f_under_18', label: 'Under 18%', value: 16, note: 'Very lean / athletic visibility' },
+    { id: 'f_18_21', label: '18–21%', value: 20, note: 'Lean with clear muscle tone' },
+    { id: 'f_22_25', label: '22–25%', value: 23, note: 'Fit / athletic everyday range' },
+    { id: 'f_26_30', label: '26–30%', value: 28, note: 'Average beginner fat-loss starting point' },
+    { id: 'f_31_35', label: '31–35%', value: 33, note: 'Moderate to higher adipose storage' },
+    { id: 'f_36_plus', label: '36%+', value: 38, note: 'Substantial fat-loss runway' }
   ]
 }
 
 export const COACH_EXERCISE_DEFINITIONS = [
   // Lower Body
-  { id: 'squats', group: 'Lower Body', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['knee'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Stand shoulder-width apart, sit hips back cleanly, keep chest lifted and heels grounded.' },
-  { id: 'reverse_lunges', group: 'Lower Body', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['knee'], variationLabel: 'Supported / Short-Range', defaultBeginnerSets: 1, defaultBeginnerReps: 6, demonstration: 'Step one leg gently backward into a comfortable shallow split stance; hold a wall or chair if needed.' },
-  { id: 'calf_raises', group: 'Lower Body', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['ankle'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Rise slowly onto the balls of your feet, pause 1 second at the top, and lower with control.' },
-  { id: 'lunges', group: 'Lower Body', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'moderate', tags: ['knee'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Step forward smoothly keeping front knee stacked over ankle, push cleanly back to standing.' },
-  { id: 'jump_squats', group: 'Lower Body', minPhase: 2, minTier: 2, beginnerSafe: false, impact: 'high', tags: ['knee', 'jump', 'ankle'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Squat to comfortable depth and drive up softly; land quietly through toes and mid-foot.' },
+  { id: 'squats', displayName: 'Bodyweight Squats', group: 'Lower Body', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['knee'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Stand shoulder-width apart, sit hips back cleanly, keep chest lifted and heels grounded.' },
+  { id: 'reverse_lunges', displayName: 'Reverse Lunges', group: 'Lower Body', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['knee'], variationLabel: 'Supported / Short-Range', defaultBeginnerSets: 1, defaultBeginnerReps: 6, demonstration: 'Step one leg gently backward into a comfortable shallow split stance; hold a wall or chair if needed.' },
+  { id: 'calf_raises', displayName: 'Calf Raises', group: 'Lower Body', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['ankle'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Rise slowly onto the balls of your feet, pause 1 second at the top, and lower with control.' },
+  { id: 'lunges', displayName: 'Forward Lunges', group: 'Lower Body', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'moderate', tags: ['knee'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Step forward smoothly keeping front knee stacked over ankle, push cleanly back to standing.' },
+  { id: 'jump_squats', displayName: 'Jump Squats', group: 'Lower Body', minPhase: 2, minTier: 2, beginnerSafe: false, impact: 'high', tags: ['knee', 'jump', 'ankle'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Squat to comfortable depth and drive up softly; land quietly through toes and mid-foot.' },
   // Cardio
-  { id: 'high_knees', group: 'Cardio', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'moderate', tags: ['knee', 'jump', 'ankle'], variationLabel: 'Low-Impact March / High Knees', defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Drive knees rhythmically toward hip height; beginners can perform crisp standing marches.' },
-  { id: 'jumping_jacks', group: 'Cardio', minPhase: 2, minTier: 0, beginnerSafe: true, impact: 'moderate', tags: ['jump', 'ankle', 'shoulder'], variationLabel: 'Step Jacks / Full Jacks', defaultBeginnerSets: 2, defaultBeginnerReps: 12, demonstration: 'Bring arms smoothly overhead as feet step or hop out evenly; step out one foot at a time for low impact.' },
-  { id: 'mountain_climbers', group: 'Cardio', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'moderate', tags: ['wrist', 'shoulder', 'back', 'knee'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Hold a steady high plank and alternate driving knees forward under hips without sagging lower back.' },
+  { id: 'high_knees', displayName: 'High Knees', group: 'Cardio', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'moderate', tags: ['knee', 'jump', 'ankle'], variationLabel: 'Low-Impact March / High Knees', defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Drive knees rhythmically toward hip height; beginners can perform crisp standing marches.' },
+  { id: 'jumping_jacks', displayName: 'Jumping Jacks', group: 'Cardio', minPhase: 2, minTier: 0, beginnerSafe: true, impact: 'moderate', tags: ['jump', 'ankle', 'shoulder'], variationLabel: 'Step Jacks / Full Jacks', defaultBeginnerSets: 2, defaultBeginnerReps: 12, demonstration: 'Bring arms smoothly overhead as feet step or hop out evenly; step out one foot at a time for low impact.' },
+  { id: 'mountain_climbers', displayName: 'Mountain Climbers', group: 'Cardio', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'moderate', tags: ['wrist', 'shoulder', 'back', 'knee'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Hold a steady high plank and alternate driving knees forward under hips without sagging lower back.' },
   // Core
-  { id: 'plank', group: 'Core', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['wrist', 'shoulder', 'back'], defaultBeginnerSets: 2, defaultBeginnerDurationSec: 20, demonstration: 'Brace core lightly on forearms or knees with neck neutral and glutes engaged.' },
-  { id: 'crunches', group: 'Core', minPhase: 2, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Knees bent comfortably; curl shoulder blades gently off floor without pulling your neck.' },
-  { id: 'sit_ups', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Keep feet anchored comfortably and sit up smoothly using braced abs rather than momentum.' },
-  { id: 'bicycle_crunches', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Alternate opposite elbow toward rising knee slowly with controlled lower-back contact.' },
-  { id: 'leg_raises', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Press lower back gently to the floor and raise legs up cleanly; bend knees slightly to scale easier.' },
-  { id: 'flutter_kicks', group: 'Core', minPhase: 4, minTier: 2, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 12, demonstration: 'Keep lower back braced flat and flutter heels in tight, controlled alternate arcs.' },
-  { id: 'russian_twists', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 12, demonstration: 'Keep heels grounded, chest tall, and rotate torso smoothly side-to-side.' }
+  { id: 'plank', displayName: 'Plank', group: 'Core', minPhase: 1, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['wrist', 'shoulder', 'back'], defaultBeginnerSets: 2, defaultBeginnerDurationSec: 20, demonstration: 'Brace core lightly on forearms or knees with neck neutral and glutes engaged.' },
+  { id: 'crunches', displayName: 'Crunches', group: 'Core', minPhase: 2, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Knees bent comfortably; curl shoulder blades gently off floor without pulling your neck.' },
+  { id: 'reverse_crunches', displayName: 'Reverse Crunches', group: 'Core', minPhase: 2, minTier: 0, beginnerSafe: true, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Lie flat with knees bent 90° and curl knees gently toward your chest with lower-back control.', unsupportedReason: 'Supine lower-ab pelvic tilt occlusion cannot be verified reliably from a 2D single camera; use Manual Log inside this tracker.' },
+  { id: 'sit_ups', displayName: 'Sit-ups', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Keep feet anchored comfortably and sit up smoothly using braced abs rather than momentum.' },
+  { id: 'bicycle_crunches', displayName: 'Bicycle Crunches', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 10, demonstration: 'Alternate opposite elbow toward rising knee slowly with controlled lower-back contact.' },
+  { id: 'leg_raises', displayName: 'Leg Raises', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 8, demonstration: 'Press lower back gently to the floor and raise legs up cleanly; bend knees slightly to scale easier.' },
+  { id: 'flutter_kicks', displayName: 'Flutter Kicks', group: 'Core', minPhase: 4, minTier: 2, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 12, demonstration: 'Keep lower back braced flat and flutter heels in tight, controlled alternate arcs.' },
+  { id: 'russian_twists', displayName: 'Russian Twists', group: 'Core', minPhase: 3, minTier: 1, beginnerSafe: false, impact: 'low', tags: ['back'], defaultBeginnerSets: 2, defaultBeginnerReps: 12, demonstration: 'Keep heels grounded, chest tall, and rotate torso smoothly side-to-side.' }
 ]
 
 export const PROGRAM_PHASES = [
@@ -60,10 +65,23 @@ export const PROGRAM_PHASES = [
 ]
 
 export const RECOVERY_STATUS_OPTIONS = [
-  { id: 'feeling_good', label: 'Feeling Good', hint: 'Ready to train as planned' },
-  { id: 'slightly_tired', label: 'Slightly Tired', hint: 'Hold steady intensity, no progression bump' },
-  { id: 'very_tired', label: 'Very Tired', hint: 'Scale down volume or take a recovery day' },
-  { id: 'pain_discomfort', label: 'Pain or Discomfort', hint: 'Pause painful movement & prioritize safe recovery' }
+  { id: 'feeling_good', label: 'Feeling Good', subtitle: 'Ready to train', hint: 'Ready to train as planned' },
+  { id: 'slightly_tired', label: 'Slightly Tired', subtitle: "Make today's workout easier", hint: 'Hold steady intensity, no progression bump' },
+  { id: 'very_tired', label: 'Very Tired', subtitle: 'Recommend recovery', hint: 'Scale down volume or take a recovery day' }
+]
+
+export const SORENESS_OPTIONS = [
+  { id: 'none', label: 'No soreness' },
+  { id: 'mild', label: 'Mild soreness' },
+  { id: 'significant', label: 'Significant soreness' },
+  { id: 'pain', label: 'Pain or discomfort' }
+]
+
+export const PREVIOUS_WORKOUT_OPTIONS = [
+  { id: 'yes', label: 'Yes' },
+  { id: 'partially', label: 'Partially' },
+  { id: 'no', label: 'No' },
+  { id: 'first', label: 'First workout' }
 ]
 
 export function getPhaseForDay(dayNumber) {
@@ -476,7 +494,9 @@ export function generateDailyWorkout({
   recoveryCheck = null,
   completedDaysCount = 0,
   recentSessions = [],
-  weightAnalysis = null
+  weightAnalysis = null,
+  bodyFatEstimate = null,
+  userContext = null
 } = {}) {
   const dayNum = Math.max(1, Math.min(30, Math.round(Number(programDay) || 1)))
   const phase = getPhaseForDay(dayNum)
@@ -488,11 +508,20 @@ export function generateDailyWorkout({
   const minutesPerDay = Math.max(10, Math.min(60, Number(onboarding.minutesPerDay) || 20))
   const avoidTags = parseLimitations(onboarding.limitations)
 
+  // Support both new simplified soreness ('pain') and legacy recoveryStatus ('pain_discomfort')
   const recoveryStatus = recoveryCheck?.status || 'feeling_good'
-  const didCompleteYesterday = recoveryCheck?.completedYesterday
+  const soreness = recoveryCheck?.soreness || 'none'
+  const prevAnswer = recoveryCheck?.previousWorkout ?? recoveryCheck?.completedYesterday
+  const didCompleteYesterday = prevAnswer === 'yes' || prevAnswer === true
+
+  // Extract visual body-fat estimate percentage safely (never used alone, never punishes higher % with harder work)
+  const bfVal = Number(
+    bodyFatEstimate?.percentageValue ?? (bodyFatEstimate?.rangeLabel ? parseInt(String(bodyFatEstimate.rangeLabel), 10) : NaN)
+  )
+  const preferJointGentle = Number.isFinite(bfVal) && bfVal >= 30
 
   // 1. Pain or Discomfort Gate — NEVER train through pain
-  if (recoveryStatus === 'pain_discomfort') {
+  if (recoveryStatus === 'pain_discomfort' || soreness === 'pain') {
     return {
       dayNumber: dayNum,
       date,
@@ -505,15 +534,15 @@ export function generateDailyWorkout({
       restGuidance: 'Rest completely or pause painful joints',
       restSec: 90,
       exercises: [],
-      adaptationReason: 'You reported pain or discomfort today. IRONX never asks you to train through pain — stop any painful movement and seek qualified medical advice if needed.',
-      medicalNotice: 'Do not force reps with sharp or persistent pain. Choose complete rest today.'
+      adaptationReason: 'You reported pain or discomfort today. Avoid painful movements and rest today—consult a qualified healthcare professional if discomfort persists.',
+      medicalNotice: 'Do not train through sharp or persistent pain. Rest and recover first.'
     }
   }
 
-  // 2. Scheduled Rest Day Check (respects days/week pattern; Day 30 still allows light review or optional finisher)
+  // 2. Scheduled Rest Day Check (respects days/week pattern; Day 1 or user's first workout always provides a starter session)
   const weekPattern = makeScheduledTrainingPattern(daysPerWeek)
   const dayInWeekIdx = (dayNum - 1) % 7
-  const scheduledRestToday = !weekPattern[dayInWeekIdx] && dayNum !== 1
+  const scheduledRestToday = !weekPattern[dayInWeekIdx] && dayNum !== 1 && prevAnswer !== 'first'
 
   if (scheduledRestToday) {
     return {
@@ -528,50 +557,52 @@ export function generateDailyWorkout({
       restGuidance: 'Light walking & gentle stretching only',
       restSec: 90,
       exercises: [],
-      adaptationReason: `Scheduled recovery day for your ${daysPerWeek}-day/week plan. Rest days rebuild tissue and keep weekly consistency sustainable — rest days never count as failed days.`
+      adaptationReason: `Scheduled recovery day for your ${daysPerWeek}-day/week plan. Rest days help your muscles rebuild and keep you consistent.`
     }
   }
 
-  // 3. Very Tired Gate -> Recovery / Reduced Low-Impact Option
+  // 3. Fatigue & Soreness Gates -> Recovery / Low-Impact Scaling
   const veryTired = recoveryStatus === 'very_tired'
-  const slightlyTired = recoveryStatus === 'slightly_tired'
+  const slightlyTired = recoveryStatus === 'slightly_tired' || soreness === 'significant' || prevAnswer === 'partially'
 
   const tier = evaluateProgressionTier({
     level,
     completedDaysCount,
     recentSessions,
-    recoveryStatus
+    recoveryStatus: slightlyTired ? 'slightly_tired' : recoveryStatus
   })
 
   // Allowed max phase for exercise selection is gated BOTH by calendar phase AND actual progression tier
-  // so Day 8 or Day 15 NEVER advances difficulty automatically if user hasn't recovered/completed prior steps!
-  const effectivePhase = veryTired ? 1 : (slightlyTired ? Math.min(phase.phase, tier + 1) : Math.min(phase.phase, tier + 1))
+  // so Day 8 or Day 15 NEVER advances difficulty automatically without recovery & prior completion!
+  const effectivePhase = veryTired ? 1 : Math.min(phase.phase, tier + 1)
 
   const pickDef = (id) => COACH_EXERCISE_DEFINITIONS.find(d => d.id === id)
   const isSafe = (def) => def && !def.tags.some(t => avoidTags.has(t))
 
-  // Build candidate exercise list cleanly per phase & time budget
+  // Build candidate exercise list cleanly per phase, body-fat joint comfort & time budget
   let selectedDefs = []
   if (effectivePhase === 1) {
-    // Phase 1 Beginner Foundation: strictly 2–3 gentle foundational movements (NOT all exercises on Day 1!)
+    // Phase 1 Beginner Foundation: strictly 2–4 gentle foundational movements (NOT all 16 exercises on Day 1!)
     const candidates = ['squats', 'reverse_lunges', 'calf_raises', 'plank', 'high_knees']
     selectedDefs = candidates.map(pickDef).filter(d => isSafe(d))
     if (selectedDefs.length === 0) selectedDefs = [pickDef('calf_raises'), pickDef('plank')].filter(Boolean)
     const maxCount = (dayNum <= 2 || veryTired || minutesPerDay <= 15) ? 3 : (minutesPerDay >= 25 ? 4 : 3)
     selectedDefs = selectedDefs.slice(0, maxCount)
   } else if (effectivePhase === 2) {
-    // Phase 2 Build Consistency: squats, reverse lunges, calf raises, low-impact jacks/cardio, crunches
-    const candidates = ['squats', 'reverse_lunges', 'jumping_jacks', 'crunches', 'calf_raises', 'plank']
+    // Phase 2 Build Consistency: squats, reverse lunges, low-impact cardio, crunches/reverse crunches
+    const candidates = preferJointGentle
+      ? ['squats', 'reverse_lunges', 'calf_raises', 'crunches', 'reverse_crunches', 'plank']
+      : ['squats', 'reverse_lunges', 'jumping_jacks', 'crunches', 'reverse_crunches', 'calf_raises']
     selectedDefs = candidates.map(pickDef).filter(d => isSafe(d))
     const maxCount = minutesPerDay >= 25 ? 4 : 3
     selectedDefs = selectedDefs.slice(0, maxCount)
   } else if (effectivePhase === 3) {
-    // Phase 3 Progressive Training: add lunges/cardio intervals/core, optionally jump_squats ONLY if tier >= 2 & safe
+    // Phase 3 Progressive Training: add lunges/cardio intervals/core, optionally jump_squats ONLY if tier >= 2, safe & low-impact isn't prioritized
     const candidates = [
-      tier >= 2 ? 'jump_squats' : 'squats',
+      (!preferJointGentle && tier >= 2) ? 'jump_squats' : 'squats',
       'lunges',
       'high_knees',
-      'mountain_climbers',
+      preferJointGentle ? 'reverse_crunches' : 'mountain_climbers',
       'crunches',
       'leg_raises',
       'sit_ups'
@@ -587,9 +618,9 @@ export function generateDailyWorkout({
     selectedDefs = selectedDefs.slice(0, maxCount)
   } else {
     // Phase 4 Improved Fitness: goal-tuned mix across lower body, cardio intervals, and core
-    const candidates = goal === 'fat_loss'
+    const candidates = goal === 'fat_loss' && !preferJointGentle
       ? ['jump_squats', 'lunges', 'high_knees', 'mountain_climbers', 'bicycle_crunches', 'russian_twists', 'plank']
-      : ['squats', 'reverse_lunges', 'jumping_jacks', 'mountain_climbers', 'leg_raises', 'flutter_kicks', 'plank']
+      : ['squats', 'reverse_lunges', 'jumping_jacks', 'reverse_crunches', 'leg_raises', 'flutter_kicks', 'plank']
     selectedDefs = candidates.map(pickDef).filter(d => isSafe(d))
     if (selectedDefs.length < 3) {
       for (const fallbackId of ['squats', 'reverse_lunges', 'calf_raises', 'crunches', 'plank']) {
@@ -606,17 +637,18 @@ export function generateDailyWorkout({
     selectedDefs = [pickDef('calf_raises'), pickDef('plank')].filter(Boolean)
   }
 
-  // Volume calculation: scaled conservatively with recovery & progression tier (never increase everything at once)
-  const restSec = veryTired ? 90 : effectivePhase === 1 ? 75 : (effectivePhase >= 3 && tier >= 2 ? 45 : 60)
+  // Volume & rest calculation: scaled conservatively with recovery, body-fat joint comfort & progression tier
+  const restSec = (veryTired || preferJointGentle) ? 90 : effectivePhase === 1 ? 75 : (effectivePhase >= 3 && tier >= 2 ? 45 : 60)
   const restGuidance = veryTired
     ? '90 seconds slow breathing between sets'
-    : effectivePhase === 1
-      ? '60–90 seconds as appropriate'
-      : `${restSec} seconds between sets`
+    : effectivePhase === 1 || preferJointGentle
+      ? '60–90 seconds between sets and exercises'
+      : `${restSec} seconds between sets and exercises`
 
   const exercises = selectedDefs.map((def, idx) => {
-    const aiMeta = getExerciseById(def.id) || {}
-    const isHold = aiMeta.mode === 'hold'
+    const aiMeta = getExerciseById(def.id) || null
+    const isCoachManualExercise = !aiMeta
+    const isHold = aiMeta?.mode === 'hold' || def.id === 'plank'
     const baseSets = veryTired ? 1 : (def.defaultBeginnerSets || 2)
     // Only bump sets on 1 movement at a time once tier >= 1 and feeling good
     const setBonus = (!veryTired && !slightlyTired && tier >= 1 && idx === 0) ? 1 : 0
@@ -641,12 +673,23 @@ export function generateDailyWorkout({
 
     return {
       exerciseId: def.id,
-      name: aiMeta.name || def.id,
-      category: aiMeta.category || def.group,
-      mode: aiMeta.mode || 'reps',
-      cameraReady: !!aiMeta.cameraReady,
-      compatibilityReason: aiMeta.compatibilityReason || '',
-      demonstration: def.demonstration || aiMeta.placementGuide || '',
+      name: aiMeta?.name || def.displayName || def.id,
+      category: aiMeta?.category || def.group,
+      mode: aiMeta?.mode || 'reps',
+      cameraReady: !!aiMeta?.cameraReady,
+      isCoachManualExercise,
+      manualOnlyMeta: isCoachManualExercise ? {
+        id: def.id,
+        name: def.displayName,
+        category: def.group,
+        cameraReady: false,
+        mode: 'reps',
+        unsupportedReason: def.unsupportedReason || 'Use Manual Log inside this tracker.',
+        defaultSets: targetSets,
+        defaultReps: targetReps
+      } : null,
+      compatibilityReason: aiMeta?.compatibilityReason || def.unsupportedReason || '',
+      demonstration: def.demonstration || aiMeta?.placementGuide || '',
       variation: def.variationLabel || null,
       targetSets,
       targetReps,
@@ -662,22 +705,30 @@ export function generateDailyWorkout({
 
   const reasons = []
   if (veryTired) {
-    reasons.push('Scaled back to low-volume recovery work because you reported feeling very tired.')
+    reasons.push('Kept today short and gentle because you feel very tired.')
   } else if (slightlyTired) {
-    reasons.push('Holding steady volume without increasing difficulty because you feel slightly tired.')
-  } else if (didCompleteYesterday === false && completedDaysCount > 0) {
-    reasons.push('Holding baseline movements cleanly after an off day before adding intensity.')
+    reasons.push('Made today easier without pushing harder so your body can recover.')
+  } else if (prevAnswer === 'first') {
+    reasons.push('Built an approachable Day 1 beginner session to learn each form comfortably.')
+  } else if (!didCompleteYesterday && completedDaysCount > 0) {
+    reasons.push('Holding baseline movements steadily before stepping up volume.')
   } else if (tier > 0 && effectivePhase > 1) {
-    reasons.push('Gradually progressed volume based on strong recent workout completion and good recovery.')
+    reasons.push('Gradually progressed sets/reps based on your recent completed sessions and good recovery.')
   } else {
-    reasons.push(`Beginner Foundation tailored for ${minutesPerDay} min/day without overloading Day ${dayNum}.`)
+    reasons.push(`Personalized for ${minutesPerDay} min/day at your current beginner pace.`)
   }
 
+  if (preferJointGentle) {
+    reasons.push('Focused on joint-friendly low-impact movements with full rest intervals.')
+  }
   if (avoidTags.size > 0) {
-    reasons.push(`Filtered exercises to respect noted limitations (${Array.from(avoidTags).join(', ')}).`)
+    reasons.push(`Filtered exercises to protect noted limitations (${Array.from(avoidTags).join(', ')}).`)
+  }
+  if (userContext?.cardioCount > 0 || userContext?.workoutCount > 0) {
+    reasons.push('Factored in your existing IRONX activity history.')
   }
   if (weightAnalysis?.trend === 'losing') {
-    reasons.push('Weekly weight average is already trending downward — keeping workout volume sustainable rather than rushing intensity.')
+    reasons.push('Your overall weight trend is moving steadily downward—stay consistent.')
   }
 
   return {
@@ -693,7 +744,7 @@ export function generateDailyWorkout({
     restSec,
     exercises,
     adaptationReason: reasons.join(' '),
-    disclaimer: dayNum === 30 ? 'Day 30 milestone — celebrate consistency and review your final progress report below!' : null
+    disclaimer: dayNum === 30 ? 'Day 30 complete—review your full 30-day summary in Progress!' : null
   }
 }
 
