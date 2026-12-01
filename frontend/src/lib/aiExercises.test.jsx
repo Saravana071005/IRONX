@@ -24,6 +24,13 @@ import {
   tickRestTimer,
   summarizeAiWorkoutSession
 } from './aiSetManager.js'
+import {
+  classifyCameraDevices,
+  inspectTrackLensCapabilities,
+  buildCameraConstraintChain,
+  selectSupportedRecorderMimeType,
+  buildWorkoutVideoFilename
+} from './cameraMedia.js'
 
 // Helper: creates a clean 33-point default landmark skeleton with high visibility
 function blankPose(vis = 0.95) {
@@ -536,28 +543,33 @@ describe('IRONX — AI Camera Pose Engine, Exercise State Machines & Integration
         <Cardio />
       </MemoryRouter>
     )
-    expect(cardioHtml).toContain('A. GPS Activities')
+    expect(cardioHtml).toContain('AI HOME WORKOUT COACH')
+    expect(cardioHtml).toContain('Quick Start Squats')
+    expect(cardioHtml).toContain('GPS Activities')
+    expect(cardioHtml).toContain('Open GPS Tracker')
     expect(cardioHtml).toContain('Walking')
     expect(cardioHtml).toContain('Cycling')
-    expect(cardioHtml).toContain('B. AI Home Workouts')
     expect(cardioHtml).toContain('Squats')
     expect(cardioHtml).toContain('Push-ups')
     expect(cardioHtml).toContain('Russian Twists')
     expect(cardioHtml).toContain('Manual Only')
     expect(cardioHtml).toContain('AI Home Workout History')
     expect(cardioHtml).not.toMatch(/Apple Health|HealthKit/i)
+    // AI Home Workout Coach must be prioritized above GPS Activities
+    expect(cardioHtml.indexOf('AI HOME WORKOUT COACH')).toBeLessThan(
+      cardioHtml.indexOf('GPS Activities')
+    )
 
     // Unsupported exercise displays honest reason & manual fallback
     const unsupHtml = renderToString(<AiCameraWorkout exerciseId="bicycle_crunches" />)
     expect(unsupHtml).toContain('AI Camera Counting Unavailable')
     expect(unsupHtml).toContain('Save Manual Log')
 
-    // Supported exercise displays iOS foreground tip, orientation tip, sets/reps config & camera permission CTA
+    // Supported exercise displays setup guide, orientation tip, lens selector & Start Camera CTA
     const squatCamHtml = renderToString(<AiCameraWorkout exerciseId="squats" />)
     expect(squatCamHtml).toContain('Camera Placement Guide')
     expect(squatCamHtml).toContain('Orientation Tip:')
-    expect(squatCamHtml).toContain('iPhone Safari PWA Notice:')
-    expect(squatCamHtml).toContain('Allow Camera &amp; Start')
+    expect(squatCamHtml).toContain('Start Camera')
 
     // Existing Home page completely untouched
     const homeHtml = renderToString(
@@ -568,5 +580,49 @@ describe('IRONX — AI Camera Pose Engine, Exercise State Machines & Integration
     expect(homeHtml).toContain("Today&#x27;s Meal Tracker")
     expect(homeHtml).toContain('Weekly Activity')
     expect(homeHtml).toContain('Day Streak')
+  })
+
+  it('9. Camera Lens Selection, Constraint Fallback Chain & Video Recorder Helpers', () => {
+    const devices = [
+      { kind: 'videoinput', deviceId: 'front-1', label: 'Front Camera' },
+      { kind: 'videoinput', deviceId: 'rear-wide', label: 'Back Dual Camera' },
+      { kind: 'videoinput', deviceId: 'rear-uw', label: 'Back Ultra Wide Camera (0.5x)' },
+      { kind: 'videoinput', deviceId: 'rear-tele', label: 'Back Telephoto Camera' }
+    ]
+
+    const classified = classifyCameraDevices(devices)
+    expect(classified.totalCameras).toBe(4)
+    expect(classified.frontDevices.length).toBe(1)
+    expect(classified.rearDevices.length).toBe(3)
+    expect(classified.hasUltraWideRear).toBe(true)
+    expect(classified.hasTelephotoRear).toBe(true)
+
+    const mockTrack = {
+      label: 'Back Ultra Wide Camera',
+      getCapabilities: () => ({ zoom: { min: 0.5, max: 3.0 } }),
+      getSettings: () => ({ zoom: 0.5 })
+    }
+    const caps = inspectTrackLensCapabilities(mockTrack)
+    expect(caps.zoomSupported).toBe(true)
+    expect(caps.minZoom).toBe(0.5)
+    expect(caps.maxZoom).toBe(3.0)
+    expect(caps.currentZoom).toBe(0.5)
+    expect(Array.isArray(caps.supportedPresets)).toBe(true)
+    expect(caps.supportedPresets.length).toBeGreaterThan(0)
+
+    const rearWidestChain = buildCameraConstraintChain(devices, 'environment', 'widest')
+    expect(rearWidestChain.length).toBeGreaterThanOrEqual(2)
+    expect(rearWidestChain[0].audio).toBe(false)
+    // Last fallback stays safe generic constraint so camera never breaks
+    expect(rearWidestChain[rearWidestChain.length - 1]).toMatchObject({ audio: false, video: true })
+
+    // Filename helper builds safe downloadable filename with exercise & extension
+    const filename = buildWorkoutVideoFilename('squats', 'mp4', new Date('2026-12-01T10:15:30Z'))
+    expect(filename).toContain('squats')
+    expect(filename.endsWith('.mp4')).toBe(true)
+
+    // In Node/SSR without MediaRecorder, helper reports unsupported gracefully without throwing
+    const recSupport = selectSupportedRecorderMimeType()
+    expect(typeof recSupport.supported).toBe('boolean')
   })
 })
