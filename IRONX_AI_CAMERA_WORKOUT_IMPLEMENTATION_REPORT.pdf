@@ -1,0 +1,732 @@
+%PDF-1.3
+%ºß¬à
+3 0 obj
+<</Type /Page
+/Parent 1 0 R
+/Resources 2 0 R
+/MediaBox [0 0 595.2799999999999727 841.8899999999999864]
+/Contents 4 0 R
+>>
+endobj
+4 0 obj
+<<
+/Length 8434
+>>
+stream
+0.200025 w
+0 G
+0.04 0.04 0.04 rg
+0. 841.8899999999999864 595.2799999999999727 -84. re
+f
+BT
+/F2 16.5 Tf
+18.9749999999999979 TL
+1. g
+40. 805.8899999999999864 Td
+(IRONX — AI CAMERA WORKOUT & REP COUNTER REPORT) Tj
+ET
+BT
+/F1 9.5 Tf
+10.9249999999999989 TL
+0.831 0.831 0.847 rg
+40. 783.8899999999999864 Td
+(MediaPipe Pose Landmarker \(Apache-2.0\)  |  Date: 2026-12-01  |  453/453 Frontend + 173/173 Backend) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 717.8899999999999864 Td
+(1. Reference Inspection, Model & License Compliance) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 699.8899999999999864 Td
+(- Behavioral Reference Inspected: https://hammyasf.github.io/rep-counter.html \(by Harman Kamboj\).) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 686.3899999999999864 Td
+(  - Repository inspection via GitHub API \(github.com/hammyasf/hammyasf.github.io\) confirmed license: null \(no OSI) Tj
+T* (open-source license\). Zero source code or assets were copied.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 661.3899999999999864 Td
+(  - Under the hood, the demo uses on-device MediaPipe Pose Landmarker \(33 landmarks\) via WebAssembly/GPU inside) Tj
+T* (the browser without uploading video.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 636.3899999999999864 Td
+(- Legal Production Implementation Used in IRONX:) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 622.8899999999999864 Td
+(  - Package: @mediapipe/tasks-vision v1.2.3 \(Apache-2.0 License\)) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 609.3899999999999864 Td
+(  - Model: MediaPipe Pose Landmarker \(Lite Float16\) \(pose_landmarker_lite.task\)) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 595.8899999999999864 Td
+(  - WASM Runtime: Self-hosted first-party assets in frontend/public/mediapipe/wasm/ with fallback to jsDelivr CDN, plus) Tj
+T* (GPU-to-CPU automatic delegate fallback.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 570.8899999999999864 Td
+(  - 100% On-Device Inference: Raw camera frames stay strictly in the user's browser; zero camera frames or video blobs) Tj
+T* (are ever transmitted to Render or MongoDB.) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 529.8899999999999864 Td
+(2. Navigation & Project Protection Summary) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 511.8899999999999864 Td
+(- Added Cardio \(/cardio\) to both mobile bottom navigation \(TabBar.jsx\) and desktop navigation \(Sidebar.jsx\), styled with the) Tj
+T* (approved Black / White / Charcoal / Graphite IRONX palette.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 486.8899999999999864 Td
+(- Preserved Completely Untouched:) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 473.3899999999999864 Td
+(  - Home.jsx, HomeMealTracker.jsx, DailyMealTracker.jsx, meal calories/macros, water intake, bodyweight logs, strength) Tj
+T* (workout tracking, Google Auth, and existing GPS Cardio tracking \(Walking, Jogging, Running, Cycling and multi-segment) Tj
+T* (route history\).) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 420.8899999999999864 Td
+(3. Supported & Disabled Exercises Registry \(22 Total\)) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 402.8899999999999864 Td
+(Every exercise in aiExercises.js has independent configuration, camera placement guidance, and accuracy gating:) Tj
+ET
+BT
+/F2 10.5 Tf
+12.0749999999999993 TL
+0.153 0.153 0.165 rg
+40. 381.3899999999999864 Td
+(A. Camera-Ready Exercises \(18 Validated Detectors\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 368.3899999999999864 Td
+(Category  |  Exercise  |  Detection Method & Independent Biomechanical Gate) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 355.8899999999999864 Td
+(Lower Body  |  Squats  |  Best-side hip-knee-ankle angle \(156° -> 102° -> 154°\) + upright torso check + >=600ms cycle / 320ms cooldown) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 343.3899999999999864 Td
+(Lower Body  |  Jump Squats  |  Squat load \(<=112°\) + upward ankle takeoff lift above standing baseline \(>=0.022\) + soft landing reset \(regular) Tj
+T* (squats rejected\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 320.3899999999999864 Td
+(Lower Body  |  Lunges  |  Bilateral knee flexion \(min <= 112°, return >=150°\) + ankle horizontal stride separation ratio \(>=0.14\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 307.8899999999999864 Td
+(Lower Body  |  Reverse Lunges  |  Split-stance knee flexion depth \(<=112°\) + stride separation ratio \(>=0.14\) + full upright extension) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 295.3899999999999864 Td
+(Full Body  |  High Knees  |  Alternating Left/Right thigh lift \(knee.y <= hip.y + 0.07*torso\) with per-leg hysteresis \(leftCount + rightCount\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 282.8899999999999864 Td
+(Full Body  |  Mountain Climbers  |  Floor plank posture gate \(torso horizontal tilt <=42°\) + alternating L/R knee-to-chest \(shoulder-hip-knee) Tj
+T* (<=88° -> >=132°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 259.8899999999999864 Td
+(Full Body  |  Jumping Jacks  |  Coupled check requiring BOTH shoulder abduction \(<=50° -> >=122°\) AND wide ankle spread ratio \(>=1.55x) Tj
+T* (hipWidth\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 236.8899999999999864 Td
+(Upper Body  |  Push-ups  |  Straight plank body alignment \(shoulder-hip-ankle >=138°, tilt <=48°\) + elbow cycle \(152° -> 98° -> 150°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 224.3899999999999864 Td
+(Upper Body  |  Knee Push-ups  |  Kneeling plank body alignment \(shoulder-hip-knee >=135°, tilt <=50°\) + elbow cycle \(152° -> 100° -> 150°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 211.8899999999999864 Td
+(Upper Body  |  Pull-ups  |  Overhead grip gate \(wrists above shoulders\) + full elbow pull \(145° -> 82° -> 142°, >=700ms cycle\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 199.3899999999999864 Td
+(Upper Body  |  Bicep Curls  |  Upright torso + pinned upper-arm vertical check \(elbow.y >= shoulder.y + 0.06*torso\) + elbow flexion \(146° -> 58°) Tj
+T* (-> 142°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 176.3899999999999864 Td
+(Upper Body  |  Shoulder Press  |  Rack position \(<=106°, hands shoulder height+\) -> overhead lockout \(>=152°\) -> rack return \(<=112°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 163.8899999999999864 Td
+(Upper Body  |  Lateral Raises  |  Soft-straight elbow check \(>=122°\) + shoulder abduction T-raise \(<=35° -> >=74° -> <=38°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 151.3899999999999864 Td
+(Upper Body  |  Tricep Dips  |  Behind-hip bench posture \(hip.y >= shoulder.y, wrist.y >= shoulder.y\) + elbow dip cycle \(146° -> 102° -> 145°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 138.8899999999999864 Td
+(Core  |  Sit-ups  |  Supine start \(shoulder-hip-knee >=120°\) -> chest-to-knees flexion \(<=74°\) -> flat return \(>=118°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 126.3899999999999864 Td
+(Core  |  Crunches  |  Bent-knee floor gate \(knee <=142°\) + controlled shoulder curl \(122° -> 102° -> 120°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 113.8899999999999864 Td
+(Core  |  Leg Raises  |  Supine flat torso \(tilt <=32°\) + straight legs \(knee >=132°\) + hip elevation \(150° -> 108° -> 146°\)) Tj
+ET
+BT
+/F1 8.2 Tf
+9.4299999999999979 TL
+0.094 0.094 0.106 rg
+40. 101.3899999999999864 Td
+(Core  |  Plank  |  Isometric Hold Duration \(reps disabled\): accumulates ms ONLY when horizontal \(<=36°\) & straight \(shoulder-hip-ankle) Tj
+T* (>=148°\) with sag/pike form cues) Tj
+ET
+BT
+/F2 10.5 Tf
+12.0749999999999993 TL
+0.153 0.153 0.165 rg
+40. 70.3899999999999864 Td
+(B. Intentionally Disabled Exercises \(4 Honest Compatibility Gates\)) Tj
+ET
+BT
+/F1 8 Tf
+9.1999999999999993 TL
+0.443 0.443 0.478 rg
+40. 18. Td
+(IRONX Engineering Report  |  Page 1 of 2) Tj
+ET
+endstream
+endobj
+5 0 obj
+<</Type /Page
+/Parent 1 0 R
+/Resources 2 0 R
+/MediaBox [0 0 595.2799999999999727 841.8899999999999864]
+/Contents 6 0 R
+>>
+endobj
+6 0 obj
+<<
+/Length 6269
+>>
+stream
+0.200025 w
+0 G
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 801.8899999999999864 Td
+(1. Calf Raises: ~3–5 cm vertical heel excursion equals ~1.5–2% frame height at full-body camera distance, overlapping) Tj
+T* (monocular landmark jitter and risking false counts.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 776.8899999999999864 Td
+(2. Bicycle Crunches: Rotational oblique trunk twist self-occludes far-side limbs and causes Left/Right label swaps in) Tj
+T* (single-camera 2D pose tracking.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 751.8899999999999864 Td
+(3. Flutter Kicks: Fast low-amplitude scissor kicks near floor height suffer 30fps motion blur and ankle overlap ambiguity.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 738.3899999999999864 Td
+(4. Russian Twists: Seated axial torso twist moves along the monocular Z-depth axis where webcam depth estimation is noisy.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 720.8899999999999864 Td
+(All 4 display a transparent AI Camera Counting Unavailable compatibility screen with clean Manual Set/Rep Logging \(audited) Tj
+T* (distinctly as ai_counted_reps: 0, manual_adjusted_reps: total\).) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 679.8899999999999864 Td
+(4. Files Created & Modified) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 661.8899999999999864 Td
+(- Created: frontend/src/lib/poseEngine.js, frontend/src/lib/aiExercises.js, frontend/src/lib/aiSetManager.js,) Tj
+T* (frontend/src/components/AiCameraWorkout.jsx, frontend/src/views/Cardio.jsx, frontend/src/lib/aiExercises.test.jsx,) Tj
+T* (api/test/ai_workouts.test.js, frontend/public/mediapipe/wasm/*.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 625.3899999999999864 Td
+(- Modified: frontend/package.json, package-lock.json, frontend/src/App.jsx, frontend/src/components/TabBar.jsx,) Tj
+T* (frontend/src/components/Sidebar.jsx, frontend/src/sheets.jsx, frontend/src/store/useStore.js, api/nutrition/db.js, api/server.js.) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 584.3899999999999864 Td
+(5. MongoDB Atlas & Backend Persistence) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 566.3899999999999864 Td
+(- Added MongoDB Atlas collection ai_workout_sessions + SQLite mirror table ai_workout_sessions with strict authenticated) Tj
+T* (session validation \(readSession\(req\) — ignoring any client-supplied userId\).) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 541.3899999999999864 Td
+(- Added idempotent POST /api/ai-workouts/save, user-scoped GET /api/ai-workouts/history, and POST /api/ai-workouts/delete) Tj
+T* (endpoints in server.js, and included cleanup inside POST /api/user/reset.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 516.3899999999999864 Td
+(- Separately stores ai_counted_reps, manual_adjusted_reps, per-set breakdowns \(sets\), tracking_quality \(avg_confidence,) Tj
+T* (total_frames, avg_fps, model\), total_duration_sec, and status.) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 475.3899999999999864 Td
+(6. Validation & Test Results \(Strictly Classified\)) Tj
+ET
+BT
+/F2 10.5 Tf
+12.0749999999999993 TL
+0.153 0.153 0.165 rg
+40. 453.3899999999999864 Td
+(Passed \(Automated Synthetic Kinematics, Integration & API Verification\)) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 440.3899999999999864 Td
+(- Frontend \(npx vitest run\): 47 test files, 453/453 tests passed, including src/lib/aiExercises.test.jsx:) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+52. 426.8899999999999864 Td
+(  - Tested 5, 10, and 20 reps, slow \(~5s\) & fast tempos, top/bottom pauses, partial rep rejection \(0 counted on shallow) Tj
+T* (bends\), glitch rejection, occluded landmark freezes, multi-person primary lock, plank alignment duration, set/rest) Tj
+T* (countdowns, manual vs AI audit separation, navigation, and untouched Home.jsx.) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 390.3899999999999864 Td
+(- Backend \(node --test api/test/*.test.js\): 173/173 tests passed, including api/test/ai_workouts.test.js \(401 unauthenticated) Tj
+T* (rejection, duplicate save idempotency, cross-user 403/overwrite protection, delete isolation\).) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 365.3899999999999864 Td
+(- Production Build \(npm run build\): 354 modules built in 471ms, exit 0.) Tj
+ET
+BT
+/F2 10.5 Tf
+12.0749999999999993 TL
+0.153 0.153 0.165 rg
+40. 343.8899999999999864 Td
+(Real-World Tests Pending Physical Hardware \(Not Testable on Windows Headless\)) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 330.8899999999999864 Td
+(- Real webcam & iPhone Safari / Home Screen PWA live optical testing across dim lighting, clothing variations, portrait vs) Tj
+T* (landscape camera angles, thermal throttling / battery saver FPS drops, real iOS camera permission dialogs, and) Tj
+T* (visibilitychange background interruption recovery must be verified on your physical iPhone before claiming real-world) Tj
+T* (outdoor/living-room accuracy scores.) Tj
+ET
+BT
+/F2 12 Tf
+13.7999999999999989 TL
+0.035 0.035 0.043 rg
+40. 266.8899999999999864 Td
+(7. Real iPhone Safari & Browser Compatibility Notes) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 248.8899999999999864 Td
+(- Requires HTTPS \(ironx-frontend.onrender.com\) for navigator.mediaDevices.getUserMedia\(\).) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 235.3899999999999864 Td
+(- Uses <video playsInline muted autoPlay> and mirrored canvas \(scaleX\(-1\)\) on Front Camera \(facingMode: 'user'\),) Tj
+T* (non-mirrored on Rear Camera \('environment'\).) Tj
+ET
+BT
+/F1 9.2 Tf
+10.5799999999999983 TL
+0.094 0.094 0.106 rg
+40. 210.3899999999999864 Td
+(- Automatically stops all MediaStream tracks and inference loops on Pause, Finish, Exit, Unmount, and document.hidden) Tj
+T* (\(visibilitychange\) to protect battery and privacy cleanly.) Tj
+ET
+BT
+/F1 8 Tf
+9.1999999999999993 TL
+0.443 0.443 0.478 rg
+40. 18. Td
+(IRONX Engineering Report  |  Page 2 of 2) Tj
+ET
+endstream
+endobj
+1 0 obj
+<</Type /Pages
+/Kids [3 0 R 5 0 R ]
+/Count 2
+>>
+endobj
+7 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+8 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica-Bold
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+9 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica-Oblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+10 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica-BoldOblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+11 0 obj
+<<
+/Type /Font
+/BaseFont /Courier
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+12 0 obj
+<<
+/Type /Font
+/BaseFont /Courier-Bold
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+13 0 obj
+<<
+/Type /Font
+/BaseFont /Courier-Oblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+14 0 obj
+<<
+/Type /Font
+/BaseFont /Courier-BoldOblique
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+15 0 obj
+<<
+/Type /Font
+/BaseFont /Times-Roman
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+16 0 obj
+<<
+/Type /Font
+/BaseFont /Times-Bold
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+17 0 obj
+<<
+/Type /Font
+/BaseFont /Times-Italic
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+18 0 obj
+<<
+/Type /Font
+/BaseFont /Times-BoldItalic
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+19 0 obj
+<<
+/Type /Font
+/BaseFont /ZapfDingbats
+/Subtype /Type1
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+20 0 obj
+<<
+/Type /Font
+/BaseFont /Symbol
+/Subtype /Type1
+/FirstChar 32
+/LastChar 255
+>>
+endobj
+2 0 obj
+<<
+/ProcSet [/PDF /Text /ImageB /ImageC /ImageI]
+/Font <<
+/F1 7 0 R
+/F2 8 0 R
+/F3 9 0 R
+/F4 10 0 R
+/F5 11 0 R
+/F6 12 0 R
+/F7 13 0 R
+/F8 14 0 R
+/F9 15 0 R
+/F10 16 0 R
+/F11 17 0 R
+/F12 18 0 R
+/F13 19 0 R
+/F14 20 0 R
+>>
+/XObject <<
+>>
+>>
+endobj
+21 0 obj
+<<
+/Producer (jsPDF 4.2.1)
+/CreationDate (D:20261201181736+05'30')
+>>
+endobj
+22 0 obj
+<<
+/Type /Catalog
+/Pages 1 0 R
+/OpenAction [3 0 R /FitH null]
+/PageLayout /OneColumn
+>>
+endobj
+xref
+0 23
+0000000000 65535 f 
+0000015096 00000 n 
+0000016921 00000 n 
+0000000015 00000 n 
+0000000152 00000 n 
+0000008638 00000 n 
+0000008775 00000 n 
+0000015159 00000 n 
+0000015284 00000 n 
+0000015414 00000 n 
+0000015547 00000 n 
+0000015685 00000 n 
+0000015809 00000 n 
+0000015938 00000 n 
+0000016070 00000 n 
+0000016206 00000 n 
+0000016334 00000 n 
+0000016461 00000 n 
+0000016590 00000 n 
+0000016723 00000 n 
+0000016825 00000 n 
+0000017171 00000 n 
+0000017257 00000 n 
+trailer
+<<
+/Size 23
+/Root 22 0 R
+/Info 21 0 R
+/ID [ <17C8C1CC053B4F973767047828FB5E52> <17C8C1CC053B4F973767047828FB5E52> ]
+>>
+startxref
+17361
+%%EOF

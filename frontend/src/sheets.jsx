@@ -27,6 +27,7 @@ import { MOBILE, shareExport } from './lib/mobile.js'
 import CardioModal from './components/CardioModal.jsx'
 import CardioTracker from './components/CardioTracker.jsx'
 import { CardioRouteDetailModal } from './components/CardioRouteModal.jsx'
+import AiCameraWorkout from './components/AiCameraWorkout.jsx'
 import WeightProgressModal from './components/WeightProgressModal.jsx'
 import { PREDEFINED_WORKOUT_GROUPS, advanceScheduleOnCompletion } from './lib/customPlanner.js'
 
@@ -1578,6 +1579,12 @@ export function gpsCardioTrackerSheet(onSaved = null) {
 export function cardioRouteDetailSheet(session) {
   ui().openSheet(close => (
     <CardioRouteDetailModal session={session} onClose={close} />
+  ))
+}
+
+export function aiCameraWorkoutSheet(exerciseId, onSaved = null) {
+  ui().openSheet(close => (
+    <AiCameraWorkout exerciseId={exerciseId} onClose={close} onSaved={onSaved} />
   ))
 }
 

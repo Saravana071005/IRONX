@@ -293,6 +293,29 @@ export function getDb() {
       );
       CREATE INDEX IF NOT EXISTS idx_weekly_reviews_user ON weekly_nutrition_reviews(user_id, created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS ai_workout_sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        exercise_id TEXT NOT NULL,
+        exercise_name TEXT NOT NULL,
+        mode TEXT DEFAULT 'reps',
+        date TEXT NOT NULL,
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        total_duration_sec INTEGER DEFAULT 0,
+        set_count INTEGER DEFAULT 0,
+        target_sets INTEGER DEFAULT 0,
+        target_reps_per_set INTEGER DEFAULT 0,
+        sets_json TEXT,
+        ai_counted_reps INTEGER DEFAULT 0,
+        manual_adjusted_reps INTEGER DEFAULT 0,
+        total_completed_reps INTEGER DEFAULT 0,
+        tracking_quality_json TEXT,
+        status TEXT DEFAULT 'completed',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_workouts_user_date ON ai_workout_sessions(user_id, date DESC, created_at DESC);
+
     `);
     try {
       db.exec("ALTER TABLE meal_logs ADD COLUMN notes TEXT");
@@ -1290,9 +1313,100 @@ export function clearAllNutritionDataForUser(userId) {
     try { d.prepare("DELETE FROM cheat_meal_logs WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM notification_preferences WHERE user_id = ?").run(userId); } catch {}
     try { d.prepare("DELETE FROM custom_recipes WHERE user_id = ?").run(userId); } catch {}
+    try { d.prepare("DELETE FROM ai_workout_sessions WHERE user_id = ?").run(userId); } catch {}
   } catch (err) {
     console.error('Error clearing SQLite nutrition data for user:', err.message);
   }
+}
+
+function hydrateAiWorkoutRow(row) {
+  if (!row) return row;
+  let sets = [];
+  let trackingQuality = {};
+  try { sets = JSON.parse(row.sets_json || '[]'); } catch { sets = []; }
+  try { trackingQuality = JSON.parse(row.tracking_quality_json || '{}'); } catch { trackingQuality = {}; }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    exercise_id: row.exercise_id,
+    exercise_name: row.exercise_name,
+    mode: row.mode || 'reps',
+    date: row.date,
+    start_time: row.start_time,
+    end_time: row.end_time,
+    total_duration_sec: row.total_duration_sec,
+    set_count: row.set_count,
+    target_sets: row.target_sets,
+    target_reps_per_set: row.target_reps_per_set,
+    sets: Array.isArray(sets) ? sets : [],
+    ai_counted_reps: row.ai_counted_reps,
+    manual_adjusted_reps: row.manual_adjusted_reps,
+    total_completed_reps: row.total_completed_reps,
+    tracking_quality: trackingQuality,
+    status: row.status || 'completed',
+    created_at: row.created_at
+  };
+}
+
+export function saveAiWorkoutSession(entry) {
+  const d = getDb();
+  const id = String(entry.id || ('aiw_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)));
+  const existing = d.prepare("SELECT user_id FROM ai_workout_sessions WHERE id = ?").get(id);
+  if (existing && existing.user_id !== entry.user_id) {
+    return null; // Reject cross-user ID collision / hijack
+  }
+
+  const createdAt = entry.created_at || new Date().toISOString();
+  const setsJson = JSON.stringify(Array.isArray(entry.sets) ? entry.sets : []);
+  const qualityJson = JSON.stringify(entry.tracking_quality || {});
+
+  d.prepare(`
+    INSERT OR REPLACE INTO ai_workout_sessions (
+      id, user_id, exercise_id, exercise_name, mode, date, start_time, end_time,
+      total_duration_sec, set_count, target_sets, target_reps_per_set, sets_json,
+      ai_counted_reps, manual_adjusted_reps, total_completed_reps, tracking_quality_json,
+      status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    entry.user_id,
+    entry.exercise_id,
+    entry.exercise_name,
+    entry.mode || 'reps',
+    entry.date,
+    entry.start_time,
+    entry.end_time,
+    Math.max(0, Math.round(Number(entry.total_duration_sec) || 0)),
+    Math.max(0, Math.round(Number(entry.set_count) || 0)),
+    Math.max(0, Math.round(Number(entry.target_sets) || 0)),
+    Math.max(0, Math.round(Number(entry.target_reps_per_set) || 0)),
+    setsJson,
+    Math.max(0, Math.round(Number(entry.ai_counted_reps) || 0)),
+    Math.round(Number(entry.manual_adjusted_reps) || 0),
+    Math.max(0, Math.round(Number(entry.total_completed_reps) || 0)),
+    qualityJson,
+    entry.status || 'completed',
+    createdAt
+  );
+
+  return hydrateAiWorkoutRow(d.prepare("SELECT * FROM ai_workout_sessions WHERE id = ?").get(id));
+}
+
+export function getAiWorkoutHistory(userId, limit = 30) {
+  const d = getDb();
+  const rows = d.prepare(`
+    SELECT * FROM ai_workout_sessions
+    WHERE user_id = ?
+    ORDER BY date DESC, created_at DESC
+    LIMIT ?
+  `).all(userId, limit);
+  return rows.map(hydrateAiWorkoutRow);
+}
+
+export function deleteAiWorkoutSession(id, userId) {
+  const d = getDb();
+  const res = d.prepare("DELETE FROM ai_workout_sessions WHERE id = ? AND user_id = ?").run(id, userId);
+  return res.changes > 0;
 }
 
 /* ==================== Meal Templates (Saved Custom Meals) ==================== */

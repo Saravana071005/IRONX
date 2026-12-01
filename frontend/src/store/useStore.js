@@ -63,6 +63,7 @@ export const DEF = {
   meals: [],
   workoutTemplates: [],
   cardioLogs: [],
+  aiWorkoutSessions: [],
   bgTheme: 'liquid-glass',
   goldShade: '#E8B477',
   bronzeShade: '#C58A53',
@@ -646,9 +647,35 @@ export const useStore = create((set, get) => {
         s.cardioLogs = (s.cardioLogs || []).filter(c => c.id !== id)
       })
     },
+    logAiWorkout(session) {
+      if (!session) return null
+      const item = {
+        ...session,
+        id: session.id || ('aiw_' + uid()),
+        created_at: session.created_at || new Date().toISOString()
+      }
+      get().update(s => {
+        s.aiWorkoutSessions = s.aiWorkoutSessions || []
+        const idx = s.aiWorkoutSessions.findIndex(x => x.id === item.id)
+        if (idx >= 0) s.aiWorkoutSessions[idx] = item
+        else s.aiWorkoutSessions.unshift(item)
+      })
+      return item
+    },
+    deleteAiWorkout(id) {
+      get().update(s => {
+        s.aiWorkoutSessions = (s.aiWorkoutSessions || []).filter(x => x.id !== id)
+      })
+    },
 
-    isGuest: () => localStorage.getItem('gym_guest') === '1',
-    setGuest(v) { if (v) localStorage.setItem('gym_guest', '1'); else localStorage.removeItem('gym_guest'); set({}) },
+    isGuest: () => typeof localStorage !== 'undefined' && localStorage.getItem('gym_guest') === '1',
+    setGuest(v) {
+      if (typeof localStorage !== 'undefined') {
+        if (v) localStorage.setItem('gym_guest', '1')
+        else localStorage.removeItem('gym_guest')
+      }
+      set({})
+    },
 
     setUser(u) {
       const prevUser = get().user

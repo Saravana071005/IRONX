@@ -34,6 +34,7 @@ const Library = lazy(() => import('./views/Library.jsx'))
 const Settings = lazy(() => import('./views/Settings.jsx'))
 const Admin = lazy(() => import('./views/Admin.jsx'))
 const Nutrition = lazy(() => import('./views/Nutrition.jsx'))
+const Cardio = lazy(() => import('./views/Cardio.jsx'))
 const WeeklyPlanner = lazy(() => import('./views/WeeklyPlanner.jsx'))
 const DayPlanner = lazy(() => import('./views/DayPlanner.jsx'))
 const ExerciseLibrary = lazy(() => import('./views/ExerciseLibrary.jsx'))
@@ -230,6 +231,7 @@ function Shell() {
                     <Route path="/history" element={<History />} />
                     <Route path="/library" element={<Library />} />
                     <Route path="/nutrition" element={<Nutrition />} />
+                    <Route path="/cardio" element={<Cardio />} />
                     <Route path="/settings" element={<Settings />} />
                     <Route path="/admin" element={user?.admin ? <Admin /> : <Navigate to="/home" replace />} />
                     <Route path="*" element={<Navigate to={authed ? "/home" : "/"} replace />} />

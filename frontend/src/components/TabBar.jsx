@@ -7,8 +7,10 @@ import Icon from './Icon.jsx'
 export default function TabBar({ onStart }) {
   const nav = useNavigate()
   const loc = useLocation()
-  const S = useStore(s => s.S)
-  const user = useStore(s => s.user)
+  const hookS = useStore(s => s.S)
+  const hookUser = useStore(s => s.user)
+  const S = (typeof window === 'undefined' && useStore.getState().S) ? useStore.getState().S : hookS
+  const user = (typeof window === 'undefined' && useStore.getState().user) ? useStore.getState().user : hookUser
   const isGuest = useStore(s => s.isGuest())
   const scrollRef = useRef(null)
   const activeBtnRef = useRef(null)
@@ -54,6 +56,13 @@ export default function TabBar({ onStart }) {
       icon: 'nutrition',
       to: '/nutrition',
       active: cur === 'nutrition'
+    },
+    {
+      id: 'cardio',
+      label: t('Cardio'),
+      icon: 'figureRun',
+      to: '/cardio',
+      active: cur === 'cardio'
     },
     {
       id: 'stats',

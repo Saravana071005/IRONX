@@ -10,7 +10,10 @@ import IronXLogo from './IronXLogo.jsx'
 export default function Sidebar({ onStart, mobileOpen = false, onClose }) {
   const nav = useNavigate()
   const loc = useLocation()
-  const { S, user } = useStore()
+  const hookS = useStore(s => s.S)
+  const hookUser = useStore(s => s.user)
+  const S = (typeof window === 'undefined' && useStore.getState().S) ? useStore.getState().S : hookS
+  const user = (typeof window === 'undefined' && useStore.getState().user) ? useStore.getState().user : hookUser
   const isGuest = useStore(s => s.isGuest())
 
   const [collapsed, setCollapsed] = useState(() => {
@@ -42,6 +45,7 @@ export default function Sidebar({ onStart, mobileOpen = false, onClose }) {
     if (k === 'workout') return cur === 'workout'
     if (k === 'library') return cur === 'library'
     if (k === 'nutrition') return cur === 'nutrition'
+    if (k === 'cardio') return cur === 'cardio'
     if (k === 'stats') return cur === 'stats'
     if (k === 'history') return cur === 'history'
     if (k === 'settings') return cur === 'settings'
@@ -175,6 +179,7 @@ export default function Sidebar({ onStart, mobileOpen = false, onClose }) {
           <NavItem k="exercise-library" icon="list" to="/exercise-library" label={t('Exercise Library')} />
           <NavItem k="workout" icon={S.active ? "play" : "dumbbell"} to="/workout" label={t('Workout')} badge={S.active ? '●' : null} />
           <NavItem k="nutrition" icon="nutrition" to="/nutrition" label={t('Health Logs')} />
+          <NavItem k="cardio" icon="figureRun" to="/cardio" label={t('Cardio')} />
           <NavItem k="stats" icon="chart" to="/stats" label={t('Stats')} />
           <NavItem k="history" icon="history" to="/history" label={t('History')} />
 

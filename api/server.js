@@ -11,7 +11,13 @@ import {
 } from '@simplewebauthn/server';
 import webpush from 'web-push';
 import { nutritionRoutes } from './nutrition/routes.js';
-import { clearAllNutritionDataForUser, getCanonicalUserNutritionGoals } from './nutrition/db.js';
+import {
+  clearAllNutritionDataForUser,
+  getCanonicalUserNutritionGoals,
+  saveAiWorkoutSession,
+  getAiWorkoutHistory,
+  deleteAiWorkoutSession
+} from './nutrition/db.js';
 import { getMongoDb, pingMongo } from './db/mongo.js';
 import {
   calculateAge,
@@ -2015,6 +2021,7 @@ const routes = {
             mongo.collection('muscle_history').deleteMany({ userId: user.id }),
             mongo.collection('meal_logs').deleteMany({ user_id: user.id }),
             mongo.collection('cardio_logs').deleteMany({ $or: [{ userId: user.id }, { user_id: user.id }] }),
+            mongo.collection('ai_workout_sessions').deleteMany({ userId: user.id }),
             mongo.collection('custom_exercises').deleteMany({ userId: user.id }),
             mongo.collection('weight_logs').deleteMany({ userId: user.id })
           ]);
@@ -2313,6 +2320,115 @@ const routes = {
   },
 
   
+  /* ---------- AI Camera Home Workout Sessions ---------- */
+  'POST /api/ai-workouts/save': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+
+    const body = await readBody(req);
+    if (!body || !body.exercise_id || !body.exercise_name) {
+      return json(res, 400, { error: 'exercise_id and exercise_name are required' });
+    }
+
+    const sessionId = String(body.id || ('aiw_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex')));
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: sessionId,
+      user_id: user.id, // Never trust client-supplied userId
+      exercise_id: String(body.exercise_id).trim(),
+      exercise_name: String(body.exercise_name).trim(),
+      mode: body.mode === 'hold' ? 'hold' : 'reps',
+      date: String(body.date || nowIso).slice(0, 10),
+      start_time: String(body.start_time || nowIso),
+      end_time: String(body.end_time || nowIso),
+      total_duration_sec: Math.max(0, Math.round(Number(body.total_duration_sec) || 0)),
+      set_count: Math.max(0, Math.round(Number(body.set_count) || 0)),
+      target_sets: Math.max(0, Math.round(Number(body.target_sets) || 0)),
+      target_reps_per_set: Math.max(0, Math.round(Number(body.target_reps_per_set) || 0)),
+      sets: Array.isArray(body.sets) ? body.sets : [],
+      ai_counted_reps: Math.max(0, Math.round(Number(body.ai_counted_reps) || 0)),
+      manual_adjusted_reps: Math.round(Number(body.manual_adjusted_reps) || 0),
+      total_completed_reps: Math.max(0, Math.round(Number(body.total_completed_reps) || 0)),
+      tracking_quality: body.tracking_quality && typeof body.tracking_quality === 'object' ? body.tracking_quality : {},
+      status: String(body.status || 'completed'),
+      created_at: body.created_at || nowIso
+    };
+
+    const saved = saveAiWorkoutSession(record);
+    if (!saved) {
+      return json(res, 403, { error: 'forbidden session identifier' });
+    }
+
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('ai_workout_sessions').updateOne(
+            { id: saved.id, userId: user.id },
+            { $set: { ...saved, userId: user.id, updatedAt: nowIso } },
+            { upsert: true }
+          );
+        }
+      } catch (err) {
+        console.error('Mongo ai_workout_sessions save error:', err.message);
+      }
+    }
+
+    return json(res, 200, { ok: true, session: saved });
+  },
+
+  'GET /api/ai-workouts/history': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+
+    const url = new URL(req.url, 'http://x');
+    const limit = Math.min(100, Math.max(1, +(url.searchParams.get('limit') || 30)));
+
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          const docs = await mongo.collection('ai_workout_sessions')
+            .find({ userId: user.id })
+            .sort({ date: -1, created_at: -1 })
+            .limit(limit)
+            .toArray();
+          if (docs && docs.length > 0) {
+            return json(res, 200, { ok: true, sessions: docs });
+          }
+        }
+      } catch (err) {
+        console.error('Mongo ai_workout_sessions history error:', err.message);
+      }
+    }
+
+    const sessions = getAiWorkoutHistory(user.id, limit);
+    return json(res, 200, { ok: true, sessions });
+  },
+
+  'POST /api/ai-workouts/delete': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in' });
+
+    const body = await readBody(req);
+    const id = body?.id;
+    if (!id) return json(res, 400, { error: 'session id is required' });
+
+    const deleted = deleteAiWorkoutSession(id, user.id);
+    if (process.env.MONGODB_URI) {
+      try {
+        const mongo = await getMongoDb();
+        if (mongo) {
+          await mongo.collection('ai_workout_sessions').deleteOne({ id, userId: user.id });
+        }
+      } catch (err) {
+        console.error('Mongo ai_workout_sessions delete error:', err.message);
+      }
+    }
+
+    return json(res, 200, { ok: deleted });
+  },
+
   /* ---------- Nutrition Engine ---------- */
   ...nutritionRoutes({ json, readBody, readSession })
 };
