@@ -1,4 +1,4 @@
-import { useEffect, useState, lazy, Suspense } from 'react'
+import { useEffect, useState, useRef, lazy, Suspense } from 'react'
 import { HashRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from './store/useStore.js'
 import { useUI } from './store/useUI.js'
@@ -8,6 +8,13 @@ import { setLang, useLang, t } from './lib/i18n.js'
 import { setNav } from './lib/nav.js'
 import { useWakeLock } from './lib/wakelock.js'
 import { applyThemeToDocument } from './lib/themes.js'
+import {
+  MAIN_TABS,
+  getMainTabIndex,
+  shouldIgnoreTabSwipeTarget,
+  canAncestorConsumeHorizontalScroll,
+  evaluateSwipeNavigation
+} from './lib/mainTabs.js'
 import Icon from './components/Icon.jsx'
 import IronXLogo from './components/IronXLogo.jsx'
 import TabBar from './components/TabBar.jsx'
@@ -65,13 +72,29 @@ function Shell() {
   const isGuest = useStore(s => s.isGuest())
   const langV = useLang()   // re-renders the whole shell when the language (pack) changes
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  const [swipeDragX, setSwipeDragX] = useState(0)
+  const [navTransitionClass, setNavTransitionClass] = useState('vfade')
+
+  const appContainerRef = useRef(null)
+  const swipeStateRef = useRef({ active: false, startX: 0, startY: 0, startTime: 0, axis: null, target: null, mode: null })
+  const prevTabIdxRef = useRef(getMainTabIndex(loc.pathname))
 
   useEffect(() => { setNav(navigate) }, [navigate])
   useEffect(() => { applyPrefs(S) }, [S.theme, S.accent, S.stealthDim, S.stealthMode])
   useEffect(() => { setLang(S.lang || 'en') }, [S.lang])
   useEffect(() => { document.documentElement.lang = S.lang || 'en' }, [langV, S.lang])
-  // every tab/route change starts at the top of the page and closes mobile drawer
+
+  // Directional transition class on tab switch & scroll reset
   useEffect(() => {
+    const nextIdx = getMainTabIndex(loc.pathname)
+    const prevIdx = prevTabIdxRef.current
+    if (nextIdx >= 0 && prevIdx >= 0 && nextIdx !== prevIdx) {
+      setNavTransitionClass(nextIdx > prevIdx ? 'vfade swipe-enter-left' : 'vfade swipe-enter-right')
+    } else {
+      setNavTransitionClass('vfade')
+    }
+    prevTabIdxRef.current = nextIdx
+    setSwipeDragX(0)
     window.scrollTo(0, 0)
     setMobileDrawerOpen(false)
   }, [loc.pathname])
@@ -130,6 +153,100 @@ function Shell() {
   const isAuthCallback = loc.pathname === '/auth-callback'
   const isProfileSetup = loc.pathname === '/profile-setup'
   const authed = user || isGuest
+
+  // Horizontal swipe navigation handlers for the 6 main tabs (touch on mobile PWA + quick mouse drag on desktop)
+  const isSwipeAllowedNow = (target) => {
+    if (!authed || isAuthCallback || isProfileSetup) return false
+    if (getMainTabIndex(loc.pathname) < 0) return false
+    if (typeof document !== 'undefined') {
+      if (document.querySelector('#modal-root.open')) return false
+      if (document.body.classList.contains('keyboard-open') || document.body.classList.contains('input-focused')) return false
+    }
+    if (shouldIgnoreTabSwipeTarget(target)) return false
+    return true
+  }
+
+  const handleTabSwipeStart = (clientX, clientY, target, mode) => {
+    if (!isSwipeAllowedNow(target)) {
+      swipeStateRef.current.active = false
+      return
+    }
+    swipeStateRef.current = {
+      active: true,
+      startX: clientX,
+      startY: clientY,
+      startTime: Date.now(),
+      axis: null,
+      target,
+      mode
+    }
+  }
+
+  const handleTabSwipeMove = (clientX, clientY) => {
+    const st = swipeStateRef.current
+    if (!st.active) return
+    const dx = clientX - st.startX
+    const dy = clientY - st.startY
+
+    if (!st.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return
+      if (Math.abs(dy) * 1.25 >= Math.abs(dx)) {
+        // Vertical scrolling wins cleanly
+        st.axis = 'y'
+        st.active = false
+        return
+      }
+      if (canAncestorConsumeHorizontalScroll(st.target, dx, appContainerRef.current)) {
+        // Yield to nested horizontal scroll (e.g. Health Log sections, wide tables)
+        st.axis = 'nested'
+        st.active = false
+        return
+      }
+      st.axis = 'x'
+    }
+
+    if (st.axis === 'x' && st.mode === 'touch') {
+      const idx = getMainTabIndex(loc.pathname)
+      const atLeftBoundary = dx > 0 && idx <= 0
+      const atRightBoundary = dx < 0 && idx >= MAIN_TABS.length - 1
+      if (atLeftBoundary || atRightBoundary) {
+        setSwipeDragX(0)
+      } else {
+        const clamped = Math.max(-90, Math.min(90, dx * 0.35))
+        setSwipeDragX(Math.round(clamped))
+      }
+    }
+  }
+
+  const handleTabSwipeEnd = (clientX, clientY) => {
+    const st = swipeStateRef.current
+    if (!st.active) {
+      setSwipeDragX(0)
+      return
+    }
+    const dx = clientX - st.startX
+    const dy = clientY - st.startY
+    const elapsed = Date.now() - st.startTime
+    const wasX = st.axis === 'x'
+    const mode = st.mode
+    st.active = false
+    setSwipeDragX(0)
+
+    if (!wasX) return
+    if (typeof window !== 'undefined' && mode === 'mouse') {
+      const sel = window.getSelection?.()?.toString()
+      if (sel && sel.length > 0) return
+    }
+
+    const opts = mode === 'mouse'
+      ? { minDistancePx: 85, flickDistancePx: 85, maxFlickMs: 360, axisRatio: 1.5 }
+      : { minDistancePx: 60, flickDistancePx: 36, maxFlickMs: 260, axisRatio: 1.35 }
+
+    const targetTab = evaluateSwipeNavigation(loc.pathname, dx, dy, elapsed, opts)
+    if (targetTab) {
+      navigate(targetTab.to)
+    }
+  }
 
   // Profile setup redirect: If user is authenticated via Google but profile setup is incomplete,
   // guide them into the existing profile setup flow.
@@ -207,7 +324,50 @@ function Shell() {
 
           {/* keyed on the route: a view that throws is contained, and switching tabs
               re-mounts the boundary, so the tab bar is always a way out */}
-          <div id="app" className="vfade" key={loc.pathname}>
+          <div
+            id="app"
+            ref={appContainerRef}
+            className={navTransitionClass}
+            key={loc.pathname}
+            style={swipeDragX !== 0 ? { transform: `translate3d(${swipeDragX}px, 0, 0)`, transition: 'none' } : undefined}
+            onTouchStart={(e) => {
+              if (e.touches.length === 1) {
+                handleTabSwipeStart(e.touches[0].clientX, e.touches[0].clientY, e.target, 'touch')
+              } else {
+                swipeStateRef.current.active = false
+                setSwipeDragX(0)
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 1) {
+                handleTabSwipeMove(e.touches[0].clientX, e.touches[0].clientY)
+              }
+            }}
+            onTouchEnd={(e) => {
+              const tPt = e.changedTouches?.[0]
+              if (tPt) handleTabSwipeEnd(tPt.clientX, tPt.clientY)
+              else setSwipeDragX(0)
+            }}
+            onTouchCancel={() => {
+              swipeStateRef.current.active = false
+              setSwipeDragX(0)
+            }}
+            onMouseDown={(e) => {
+              if (e.button === 0) {
+                handleTabSwipeStart(e.clientX, e.clientY, e.target, 'mouse')
+              }
+            }}
+            onMouseMove={(e) => {
+              if (swipeStateRef.current.active && swipeStateRef.current.mode === 'mouse') {
+                handleTabSwipeMove(e.clientX, e.clientY)
+              }
+            }}
+            onMouseUp={(e) => {
+              if (swipeStateRef.current.mode === 'mouse') {
+                handleTabSwipeEnd(e.clientX, e.clientY)
+              }
+            }}
+          >
             <ErrorBoundary>
               <Suspense fallback={
                 <div style={{ paddingTop: '38vh', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>

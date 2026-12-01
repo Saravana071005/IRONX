@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { t } from '../lib/i18n.js'
+import { MAIN_TABS } from '../lib/mainTabs.js'
 import Icon from './Icon.jsx'
 
 export default function TabBar({ onStart }) {
@@ -19,66 +20,15 @@ export default function TabBar({ onStart }) {
 
   const cur = loc.pathname.split('/')[1] || 'home'
 
-  // The 7 official destinations as specified in Section 6
-  const destinations = [
-    {
-      id: 'home',
-      label: t('Home'),
-      icon: 'house',
-      to: '/home',
-      active: cur === 'home' || cur === ''
-    },
-    {
-      id: 'weekly',
-      label: t('Weekly'),
-      icon: 'calendar',
-      to: '/planner',
-      active: cur === 'planner'
-    },
-    {
-      id: 'exercises',
-      label: t('Exercise Library'),
-      icon: 'book',
-      to: '/exercise-library',
-      active: cur === 'exercise-library' || cur === 'library'
-    },
-    {
-      id: 'workout',
-      label: t('Workout'),
-      icon: 'dumbbell',
-      to: '/workout',
-      active: cur === 'workout' || cur === 'plan',
-      badge: !!S?.active
-    },
-    {
-      id: 'health',
-      label: t('Health Logs'),
-      icon: 'nutrition',
-      to: '/nutrition',
-      active: cur === 'nutrition'
-    },
-    {
-      id: 'cardio',
-      label: t('Cardio'),
-      icon: 'figureRun',
-      to: '/cardio',
-      active: cur === 'cardio'
-    },
-    {
-      id: 'stats',
-      label: t('Stats'),
-      icon: 'chart',
-      to: '/stats',
-      active: cur === 'stats'
-    },
-    {
-      id: 'history',
-      label: t('History'),
-      icon: 'history',
-      to: '/history',
-      active: cur === 'history'
-    }
-  ]
+  // Strictly the 6 main navigation tabs in the approved order
+  const destinations = MAIN_TABS.map(tab => ({
+    id: tab.id,
+    label: t(tab.label),
+    icon: tab.icon,
+    to: tab.to,
+    active: tab.match(cur),
+    badge: tab.id === 'workout' ? !!S?.active : false
+  }))
 
   // Automatically scroll the active tab smoothly into view when active tab changes
   useEffect(() => {
