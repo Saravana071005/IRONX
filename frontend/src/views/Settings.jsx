@@ -28,12 +28,6 @@ import {
   vibrate
 } from '../lib/sound.js'
 import { THEME_PRESETS } from '../lib/themes.js'
-import {
-  checkAppleHealthAvailability,
-  checkAppleHealthAuthorizationStatus,
-  getStoredAppleHealthStatus,
-  requestAppleHealthPermissions
-} from '../lib/appleHealth.js'
 
 export default function Settings() {
   const nav = useNavigate()
@@ -46,37 +40,6 @@ export default function Settings() {
   const importRef = useRef(null)
   const wakeOK = wakeLockSupported()
   const [resetModalOpen, setResetModalOpen] = useState(false)
-  const [healthStatus, setHealthStatus] = useState(() => getStoredAppleHealthStatus())
-  const [availInfo, setAvailInfo] = useState({ available: false })
-  const [connectingHealth, setConnectingHealth] = useState(false)
-
-  useEffect(() => {
-    checkAppleHealthAvailability().then(info => {
-      setAvailInfo(info)
-      if (info.available) {
-        checkAppleHealthAuthorizationStatus().then(() => {
-          setHealthStatus(getStoredAppleHealthStatus())
-        })
-      }
-    })
-  }, [])
-
-  const handleConnectHealth = async () => {
-    setConnectingHealth(true)
-    try {
-      const res = await requestAppleHealthPermissions()
-      setHealthStatus(getStoredAppleHealthStatus())
-      if (res?.success) {
-        toast(t('Apple Health connected!'))
-      } else if (res?.status === 'unavailable') {
-        toast(t('Apple Health is unavailable on this device.'))
-      } else {
-        toast(t('Apple Health permission was not granted.'))
-      }
-    } finally {
-      setConnectingHealth(false)
-    }
-  }
 
   const syncSettingToServer = async (patch) => {
     if (!user) return
@@ -516,54 +479,11 @@ export default function Settings() {
       </Row>
     </Section>
 
-    {/* ---------- Apple Health & HealthKit Integration ---------- */}
-    <Section
-      title={t('Apple Health Integration')}
-      footer={t('Reads Step Count, Walking & Running Distance, and Active Energy Burned via native HealthKit.')}
-    >
-      <Row
-        icon="figureRun"
-        iconTint="var(--mint, #2EC4B6)"
-        title={t('Apple Health Connection')}
-        subtitle={
-          healthStatus?.connected
-            ? t('Connected (Step Count, Distance, Active Energy)')
-            : healthStatus?.permission === 'denied'
-              ? t('Permission Denied (Enable in iOS Settings > Health > Data Access > IRONX)')
-              : availInfo?.sensors?.isDesktop || availInfo?.platform === 'desktop'
-                ? t('Apple Health is unavailable on desktop PC')
-                : availInfo?.available
-                  ? t('Ready to connect via native HealthKit bridge')
-                  : t('Requires native IRONX iOS app with HealthKit')
-        }
-        accessory={
-          healthStatus?.connected ? (
-            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--mint, #2EC4B6)' }}>
-              {t('Connected ✓')}
-            </span>
-          ) : availInfo?.available ? (
-            <button
-              className="btn mini"
-              onClick={handleConnectHealth}
-              disabled={connectingHealth}
-              style={{ padding: '4px 10px', fontSize: 11, fontWeight: 700 }}
-            >
-              {connectingHealth ? t('Connecting...') : t('Connect')}
-            </button>
-          ) : (
-            <span style={{ fontSize: 12, color: 'var(--label-2)' }}>
-              {availInfo?.sensors?.isDesktop ? t('Desktop (Unavailable)') : t('Unavailable')}
-            </span>
-          )
-        }
-      />
-    </Section>
-
     {/* ---------- data: fill it, bring things over, back it up, wipe it ---------- */}
     <Section title={t('Data')}>
       <Row icon="sparkles" iconTint="var(--theme-accent, #F5F5F5)" title={t('Load starter plan (PPL)')} accessory="chevron" onClick={loadStarterPlan} />
       <Row icon="shuffle" iconTint="var(--theme-accent, #F5F5F5)" title={t('Import from another app')}
-        subtitle={t('FitNotes, Strong, Hevy — or body weight from Apple Health')}
+        subtitle={t('FitNotes, Strong, Hevy, or CSV/XML body weight export')}
         accessory="chevron" onClick={() => importRef.current.click()} />
       <Row icon="upload" iconTint="var(--theme-accent, #F5F5F5)" title={t('Import backup')} accessory="chevron" onClick={() => fileRef.current.click()} />
       <Row icon="download" iconTint="var(--theme-accent, #F5F5F5)" title={t('Export backup (JSON)')} accessory="chevron" onClick={doExport} />

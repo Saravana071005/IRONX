@@ -26,7 +26,7 @@ import { nextPrescription, applyPrescription, policyFor, defaultIncrement, POLIC
 import { MOBILE, shareExport } from './lib/mobile.js'
 import CardioModal from './components/CardioModal.jsx'
 import CardioTracker from './components/CardioTracker.jsx'
-import CardioWalkingTracker from './components/CardioWalkingTracker.jsx'
+import { CardioRouteDetailModal } from './components/CardioRouteModal.jsx'
 import WeightProgressModal from './components/WeightProgressModal.jsx'
 import { PREDEFINED_WORKOUT_GROUPS, advanceScheduleOnCompletion } from './lib/customPlanner.js'
 
@@ -1575,9 +1575,9 @@ export function gpsCardioTrackerSheet(onSaved = null) {
   ))
 }
 
-export function cardioWalkingTrackerSheet(onSaved = null) {
+export function cardioRouteDetailSheet(session) {
   ui().openSheet(close => (
-    <CardioWalkingTracker onClose={close} onSaved={onSaved} />
+    <CardioRouteDetailModal session={session} onClose={close} />
   ))
 }
 

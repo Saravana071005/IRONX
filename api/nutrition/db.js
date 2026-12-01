@@ -304,6 +304,11 @@ export function getDb() {
     try { db.exec("ALTER TABLE cardio_logs ADD COLUMN source TEXT"); } catch {}
     try { db.exec("ALTER TABLE cardio_logs ADD COLUMN sync_status TEXT"); } catch {}
     try { db.exec("ALTER TABLE cardio_logs ADD COLUMN pauses TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN coordinates TEXT"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN avg_speed_kmh REAL"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN active_duration_sec REAL"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN total_elapsed_sec REAL"); } catch {}
+    try { db.exec("ALTER TABLE cardio_logs ADD COLUMN status TEXT"); } catch {}
 
     // Safe migration: seed user_targets from user_nutrition_targets if user_targets is empty
     try {
@@ -791,26 +796,65 @@ export function deleteWaterLog(id, userId) {
   return res.changes > 0;
 }
 
+function parseJsonArraySafe(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function hydrateCardioRow(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    pauses: parseJsonArraySafe(row.pauses),
+    coordinates: parseJsonArraySafe(row.coordinates)
+  };
+}
+
 /* ==================== Cardio Logs ==================== */
 export function getCardioLogs(userId, date) {
   const d = getDb();
-  return d.prepare(`
+  const rows = d.prepare(`
     SELECT id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes,
-           start_time, end_time, distance_method, calorie_method, source, sync_status, pauses, created_at
+           start_time, end_time, distance_method, calorie_method, source, sync_status, pauses,
+           coordinates, avg_speed_kmh, active_duration_sec, total_elapsed_sec, status, created_at
     FROM cardio_logs
     WHERE user_id = ? AND date = ?
     ORDER BY created_at ASC
   `).all(userId, date);
+  return rows.map(hydrateCardioRow);
+}
+
+export function getCardioHistory(userId, limit = 30) {
+  const d = getDb();
+  const rows = d.prepare(`
+    SELECT id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes,
+           start_time, end_time, distance_method, calorie_method, source, sync_status, pauses,
+           coordinates, avg_speed_kmh, active_duration_sec, total_elapsed_sec, status, created_at
+    FROM cardio_logs
+    WHERE user_id = ?
+    ORDER BY date DESC, created_at DESC
+    LIMIT ?
+  `).all(userId, limit);
+  return rows.map(hydrateCardioRow);
 }
 
 export function addCardioLog(entry) {
   const d = getDb();
   const id = entry.id || ('cardio_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+  const pausesJson = entry.pauses ? (typeof entry.pauses === 'string' ? entry.pauses : JSON.stringify(entry.pauses)) : null;
+  const coordsJson = entry.coordinates ? (typeof entry.coordinates === 'string' ? entry.coordinates : JSON.stringify(entry.coordinates)) : null;
   d.prepare(`
     INSERT OR REPLACE INTO cardio_logs (
       id, user_id, date, activity_type, duration_min, distance_km, steps, calories_burned, notes,
-      start_time, end_time, distance_method, calorie_method, source, sync_status, pauses, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      start_time, end_time, distance_method, calorie_method, source, sync_status, pauses,
+      coordinates, avg_speed_kmh, active_duration_sec, total_elapsed_sec, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     entry.user_id,
@@ -827,7 +871,12 @@ export function addCardioLog(entry) {
     entry.calorie_method || null,
     entry.source || null,
     entry.sync_status || null,
-    entry.pauses ? (typeof entry.pauses === 'string' ? entry.pauses : JSON.stringify(entry.pauses)) : null,
+    pausesJson,
+    coordsJson,
+    entry.avg_speed_kmh != null ? Number(entry.avg_speed_kmh) : null,
+    entry.active_duration_sec != null ? Number(entry.active_duration_sec) : null,
+    entry.total_elapsed_sec != null ? Number(entry.total_elapsed_sec) : null,
+    entry.status || 'completed',
     entry.created_at || new Date().toISOString()
   );
   if (process.env.MONGODB_URI) {
@@ -842,10 +891,14 @@ export function updateCardioLog(id, userId, updates) {
   const d = getDb();
   const existing = d.prepare("SELECT * FROM cardio_logs WHERE id = ? AND user_id = ?").get(id, userId);
   if (!existing) return null;
-  const merged = { ...existing, ...updates };
+  const merged = { ...hydrateCardioRow(existing), ...updates };
+  const pausesJson = merged.pauses ? (typeof merged.pauses === 'string' ? merged.pauses : JSON.stringify(merged.pauses)) : null;
+  const coordsJson = merged.coordinates ? (typeof merged.coordinates === 'string' ? merged.coordinates : JSON.stringify(merged.coordinates)) : null;
   d.prepare(`
     UPDATE cardio_logs
-    SET activity_type = ?, duration_min = ?, distance_km = ?, steps = ?, calories_burned = ?, notes = ?
+    SET activity_type = ?, duration_min = ?, distance_km = ?, steps = ?, calories_burned = ?, notes = ?,
+        start_time = ?, end_time = ?, distance_method = ?, calorie_method = ?, source = ?, sync_status = ?,
+        pauses = ?, coordinates = ?, avg_speed_kmh = ?, active_duration_sec = ?, total_elapsed_sec = ?, status = ?
     WHERE id = ? AND user_id = ?
   `).run(
     merged.activity_type,
@@ -854,6 +907,18 @@ export function updateCardioLog(id, userId, updates) {
     merged.steps != null ? merged.steps : null,
     merged.calories_burned != null ? merged.calories_burned : null,
     merged.notes || null,
+    merged.start_time || null,
+    merged.end_time || null,
+    merged.distance_method || null,
+    merged.calorie_method || null,
+    merged.source || null,
+    merged.sync_status || null,
+    pausesJson,
+    coordsJson,
+    merged.avg_speed_kmh != null ? Number(merged.avg_speed_kmh) : null,
+    merged.active_duration_sec != null ? Number(merged.active_duration_sec) : null,
+    merged.total_elapsed_sec != null ? Number(merged.total_elapsed_sec) : null,
+    merged.status || 'completed',
     id,
     userId
   );
@@ -862,7 +927,7 @@ export function updateCardioLog(id, userId, updates) {
       if (mongo) mongo.collection('cardio_logs').updateOne({ id, user_id: userId }, { $set: merged }).catch(() => {});
     }).catch(() => {});
   }
-  return d.prepare("SELECT * FROM cardio_logs WHERE id = ?").get(id);
+  return hydrateCardioRow(d.prepare("SELECT * FROM cardio_logs WHERE id = ?").get(id));
 }
 
 export function deleteCardioLog(id, userId) {

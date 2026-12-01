@@ -45,6 +45,7 @@ import {
   addWaterLog,
   deleteWaterLog,
   getCardioLogs,
+  getCardioHistory,
   addCardioLog,
   updateCardioLog,
   deleteCardioLog,
@@ -608,6 +609,15 @@ export function nutritionRoutes({ json, readBody, readSession }) {
     },
 
     /* ---------- Cardio Activity CRUD ---------- */
+    'GET /api/nutrition/cardio/history': async (req, res) => {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const url = new URL(req.url, 'http://x');
+      const limit = Math.min(100, Math.max(1, +(url.searchParams.get('limit') || 30)));
+      const logs = getCardioHistory(user.id, limit);
+      json(res, 200, { ok: true, logs });
+    },
+
     'POST /api/nutrition/cardio/save': async (req, res) => {
       const user = requireUser(req, res);
       if (!user) return;
@@ -618,6 +628,8 @@ export function nutritionRoutes({ json, readBody, readSession }) {
       }
 
       const id = body.id || genId();
+      const coords = Array.isArray(body.coordinates) ? body.coordinates : [];
+      const pauses = Array.isArray(body.pauses) ? body.pauses : [];
       const entry = {
         id,
         user_id: user.id,
@@ -625,6 +637,9 @@ export function nutritionRoutes({ json, readBody, readSession }) {
         activity_type: String(body.activity_type).trim(),
         duration_min: Math.max(0, Number(body.duration_min) || 0),
         distance_km: body.distance_km != null && body.distance_km !== '' ? Number(body.distance_km) : null,
+        avg_speed_kmh: body.avg_speed_kmh != null && body.avg_speed_kmh !== '' ? Number(body.avg_speed_kmh) : null,
+        active_duration_sec: body.active_duration_sec != null && body.active_duration_sec !== '' ? Number(body.active_duration_sec) : null,
+        total_elapsed_sec: body.total_elapsed_sec != null && body.total_elapsed_sec !== '' ? Number(body.total_elapsed_sec) : null,
         steps: body.steps != null && body.steps !== '' ? Number(body.steps) : null,
         calories_burned: body.calories_burned != null && body.calories_burned !== '' ? Number(body.calories_burned) : null,
         notes: body.notes ? String(body.notes).trim() : null,
@@ -634,12 +649,14 @@ export function nutritionRoutes({ json, readBody, readSession }) {
         calorie_method: body.calorie_method || body.calorieMethod || (body.calories_burned != null && body.calories_burned !== '' ? 'manual' : null),
         source: body.source || 'manual',
         sync_status: body.sync_status || body.syncStatus || 'synced',
+        status: body.status || 'completed',
+        pauses,
+        coordinates: coords,
         created_at: body.created_at || new Date().toISOString()
       };
 
-      if (body.id) {
-        updateCardioLog(id, user.id, entry);
-      } else {
+      const updated = body.id ? updateCardioLog(id, user.id, entry) : null;
+      if (!updated) {
         addCardioLog(entry);
       }
 
@@ -666,10 +683,19 @@ export function nutritionRoutes({ json, readBody, readSession }) {
                 activity_type: entry.activity_type,
                 durationMinutes: entry.duration_min,
                 totalDurationMinutes: entry.duration_min,
+                active_duration_sec: entry.active_duration_sec,
+                total_elapsed_sec: entry.total_elapsed_sec,
                 distanceKm: entry.distance_km,
                 distance_km: entry.distance_km,
+                avg_speed_kmh: entry.avg_speed_kmh,
                 steps: entry.steps,
                 calories_burned: entry.calories_burned,
+                start_time: entry.start_time,
+                end_time: entry.end_time,
+                source: entry.source,
+                status: entry.status,
+                pauses: entry.pauses,
+                coordinates: entry.coordinates,
                 createdAt: entry.created_at
               };
               if (idx >= 0) {

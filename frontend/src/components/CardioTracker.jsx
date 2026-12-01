@@ -6,552 +6,724 @@ import Icon from './Icon.jsx'
 import { Button } from './ui.jsx'
 import { todayISO, uid } from '../lib/format.js'
 import { api } from '../lib/api.js'
+import { CardioRouteSvg } from './CardioRouteModal.jsx'
 import {
-  calculateHaversineDistance,
-  filterGpsPoint,
+  assessGpsPoint,
+  calculateExactRouteDistanceKm,
+  calculateTotalElapsedSeconds,
+  calculateActiveElapsedSeconds,
+  splitCoordinatesIntoSegments,
   formatPace,
-  calculateEstimatedSteps,
   calculateMETCalories
 } from '../lib/cardioEngine.js'
 
-const STORAGE_KEY = 'ironx_active_cardio_session'
+export const ACTIVE_CARDIO_STORAGE_KEY = 'ironx_active_cardio_session'
+
+const ACTIVITIES = [
+  { id: 'Walking', label: 'Walking', icon: 'figureWalk' },
+  { id: 'Jogging', label: 'Jogging', icon: 'figureRun' },
+  { id: 'Running', label: 'Running', icon: 'figureRun' },
+  { id: 'Cycling', label: 'Cycling', icon: 'bicycle' }
+]
+
+function formatDurationClock(sec) {
+  const safe = Math.max(0, Math.floor(Number(sec) || 0))
+  const hrs = Math.floor(safe / 3600)
+  const mins = Math.floor((safe % 3600) / 60)
+  const s = safe % 60
+  if (hrs > 0) return `${hrs}:${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+  return `${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+}
 
 export default function CardioTracker({ onClose, onSaved }) {
   const S = useStore(s => s.S)
   const logCardio = useStore(s => s.logCardio)
   const { toast } = useUI()
 
-  // Session state
-  const [activity, setActivity] = useState('Walking') // Walking, Running, Jogging, Cycling
-  const [status, setStatus] = useState('idle') // 'idle' | 'running' | 'paused' | 'finished'
-  const [elapsedSec, setElapsedSec] = useState(0)
+  // Session state: 'idle' | 'active' | 'paused' | 'stopped' | 'completed' | 'cancelled'
+  const [activity, setActivity] = useState('Walking')
+  const [status, setStatus] = useState('idle')
+  const [activeSec, setActiveSec] = useState(0)
+  const [totalElapsedSec, setTotalElapsedSec] = useState(0)
   const [coordinates, setCoordinates] = useState([])
+  const [pauses, setPauses] = useState([])
   const [distanceKm, setDistanceKm] = useState(0)
   const [currentSpeedKmh, setCurrentSpeedKmh] = useState(null)
-  const [maxSpeedKmh, setMaxSpeedKmh] = useState(0)
   const [gpsAccuracy, setGpsAccuracy] = useState(null)
   const [gpsError, setGpsError] = useState(null)
+  const [gpsWarning, setGpsWarning] = useState(null)
+  const [recoveredSession, setRecoveredSession] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [sessionNotes, setSessionNotes] = useState('')
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' && navigator.onLine === false
+  )
 
-  // Tracking refs
+  // Stable refs so watchPosition NEVER tears down and re-registers on each GPS coordinate
+  const sessionIdRef = useRef('cardio_' + uid())
   const watchIdRef = useRef(null)
   const timerIntervalRef = useRef(null)
-  const startTimeRef = useRef(null)
-  const pausedTimeRef = useRef(0)
-  const lastPauseStartRef = useRef(null)
+  const startTimeMsRef = useRef(null)
+  const endTimeMsRef = useRef(null)
+  const pausesRef = useRef([])
+  const coordinatesRef = useRef([])
+  const statusRef = useRef('idle')
+  const activityRef = useRef('Walking')
+  const pendingSegmentBreakRef = useRef(false)
+  const isSavingRef = useRef(false)
 
-  // User biometrics
+  useEffect(() => { statusRef.current = status }, [status])
+  useEffect(() => { activityRef.current = activity }, [activity])
+
+  // User weight for MET energy estimation
   const userWeight = useMemo(() => {
     const bwList = S.bodyweight || []
     if (bwList.length > 0) return Number(bwList[bwList.length - 1].w) || 70
     return 70
   }, [S.bodyweight])
 
-  const userHeight = useMemo(() => {
-    return Number(S.profile?.height) || 175
-  }, [S.profile])
-
-  // Restore active session from localStorage if available
+  // Track online / offline state for honest offline route & sync messaging
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) {
-        const data = JSON.parse(saved)
-        if (data.status === 'running' || data.status === 'paused') {
-          setActivity(data.activity || 'Walking')
-          setStatus(data.status)
-          startTimeRef.current = data.startTime
-          pausedTimeRef.current = data.pausedTime || 0
-          lastPauseStartRef.current = data.lastPauseStart || null
-          setCoordinates(data.coordinates || [])
-          setDistanceKm(data.distanceKm || 0)
-          setMaxSpeedKmh(data.maxSpeedKmh || 0)
-
-          // Calculate elapsed time from timestamps
-          const now = Date.now()
-          const pauseOffset = data.status === 'paused' && data.lastPauseStart ? (now - data.lastPauseStart) : 0
-          const totalSec = Math.max(0, Math.floor((now - data.startTime - (data.pausedTime || 0) - pauseOffset) / 1000))
-          setElapsedSec(totalSec)
-        }
+    const handleOnline = () => setIsOffline(false)
+    const handleOffline = () => setIsOffline(true)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline)
+      window.addEventListener('offline', handleOffline)
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline)
+        window.removeEventListener('offline', handleOffline)
       }
-    } catch (e) {
-      // ignore JSON parse error
     }
   }, [])
 
-  // Persist session to localStorage
-  const persistSession = (currentStatus, currentCoords, currentDist, currentMaxSpeed) => {
+  // Persist active/paused/stopped session to localStorage for refresh & route recovery
+  const persistSessionSnapshot = (nextStatus, nextStartMs, nextEndMs, nextPauses, nextCoords, nextActivity) => {
+    if (nextStatus !== 'active' && nextStatus !== 'paused' && nextStatus !== 'stopped') {
+      try { localStorage.removeItem(ACTIVE_CARDIO_STORAGE_KEY) } catch {}
+      return
+    }
     try {
-      if (currentStatus === 'idle' || currentStatus === 'finished') {
-        localStorage.removeItem(STORAGE_KEY)
-      } else {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          status: currentStatus,
-          activity,
-          startTime: startTimeRef.current,
-          pausedTime: pausedTimeRef.current,
-          lastPauseStart: lastPauseStartRef.current,
-          coordinates: currentCoords,
-          distanceKm: currentDist,
-          maxSpeedKmh: currentMaxSpeed
-        }))
-      }
-    } catch (e) {}
+      localStorage.setItem(ACTIVE_CARDIO_STORAGE_KEY, JSON.stringify({
+        id: sessionIdRef.current,
+        activity: nextActivity || activityRef.current,
+        status: nextStatus,
+        startTimeMs: nextStartMs,
+        endTimeMs: nextEndMs,
+        pauses: nextPauses,
+        coordinates: nextCoords
+      }))
+    } catch {}
   }
 
-  // Timer Tick
+  // Restore unfinished session on mount (handles page reload or accidental navigation back)
   useEffect(() => {
-    if (status === 'running') {
-      timerIntervalRef.current = setInterval(() => {
-        const now = Date.now()
-        if (startTimeRef.current) {
-          const sec = Math.max(0, Math.floor((now - startTimeRef.current - pausedTimeRef.current) / 1000))
-          setElapsedSec(sec)
+    try {
+      const raw = localStorage.getItem(ACTIVE_CARDIO_STORAGE_KEY)
+      if (!raw) return
+      const data = JSON.parse(raw)
+      const restoredStatus = data.status === 'running' ? 'active' : data.status
+      if (restoredStatus === 'active' || restoredStatus === 'paused' || restoredStatus === 'stopped') {
+        if (data.id) sessionIdRef.current = data.id
+        const restActivity = data.activity || 'Walking'
+        const restStart = data.startTimeMs || null
+        const restEnd = data.endTimeMs || null
+        const restPauses = Array.isArray(data.pauses) ? data.pauses : []
+        const restCoords = Array.isArray(data.coordinates) ? data.coordinates : []
+
+        startTimeMsRef.current = restStart
+        endTimeMsRef.current = restEnd
+        pausesRef.current = restPauses
+        coordinatesRef.current = restCoords
+
+        setActivity(restActivity)
+        setPauses(restPauses)
+        setCoordinates(restCoords)
+        setDistanceKm(calculateExactRouteDistanceKm(restCoords))
+        setActiveSec(calculateActiveElapsedSeconds(restStart, restPauses, restoredStatus, restEnd))
+        setTotalElapsedSec(calculateTotalElapsedSeconds(restStart, restEnd))
+        setRecoveredSession(true)
+
+        // If the browser reloaded mid-session, break the GPS route on the next fix so no line bridges downtime
+        if (restoredStatus === 'active') {
+          pendingSegmentBreakRef.current = true
         }
-      }, 1000)
-    } else {
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current)
+        setStatus(restoredStatus)
+      }
+    } catch {}
+  }, [])
+
+  // Timestamp-driven timer loop when status === 'active' (and recompute immediately on visibilitychange)
+  useEffect(() => {
+    const syncTimers = () => {
+      if (!startTimeMsRef.current) return
+      const now = Date.now()
+      setActiveSec(calculateActiveElapsedSeconds(startTimeMsRef.current, pausesRef.current, statusRef.current, endTimeMsRef.current, now))
+      setTotalElapsedSec(calculateTotalElapsedSeconds(startTimeMsRef.current, endTimeMsRef.current, now))
     }
+
+    if (status === 'active') {
+      syncTimers()
+      timerIntervalRef.current = setInterval(syncTimers, 1000)
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', syncTimers)
+      }
+    } else {
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current)
+        timerIntervalRef.current = null
+      }
+      syncTimers()
+    }
+
     return () => {
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current)
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current)
+        timerIntervalRef.current = null
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncTimers)
+      }
     }
   }, [status])
 
-  // GPS Watcher
+  // Browser navigator.geolocation.watchPosition lifecycle — ONLY active when status === 'active'
   useEffect(() => {
-    if (status === 'running' && 'geolocation' in navigator) {
-      const handleGpsSuccess = (pos) => {
-        setGpsError(null)
-        const { latitude, longitude, accuracy, speed } = pos.coords
-        setGpsAccuracy(Math.round(accuracy))
+    const clearActiveWatch = () => {
+      if (watchIdRef.current != null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        try { navigator.geolocation.clearWatch(watchIdRef.current) } catch {}
+        watchIdRef.current = null
+      }
+    }
 
-        const newPoint = {
-          lat: latitude,
-          lng: longitude,
-          accuracy,
-          timestamp: pos.timestamp || Date.now()
+    if (status !== 'active') {
+      clearActiveWatch()
+      return
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsError(t('Geolocation is not supported in this browser or device.'))
+      return
+    }
+
+    setGpsError(null)
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (statusRef.current !== 'active') return
+
+        const { latitude, longitude, accuracy, speed, altitude } = pos.coords || {}
+        const timestamp = Number(pos.timestamp) || Date.now()
+        if (accuracy != null && Number.isFinite(Number(accuracy))) {
+          setGpsAccuracy(Math.round(Number(accuracy)))
         }
 
-        setCoordinates(prevCoords => {
-          const lastPoint = prevCoords.length > 0 ? prevCoords[prevCoords.length - 1] : null
-          if (!filterGpsPoint(newPoint, lastPoint, 30)) {
-            return prevCoords // Discard noisy / duplicate point
-          }
+        const prevList = coordinatesRef.current
+        const prevPoint = prevList.length > 0 ? prevList[prevList.length - 1] : null
+        const candidatePoint = {
+          lat: Number(latitude),
+          lng: Number(longitude),
+          accuracy: accuracy != null ? Number(accuracy) : null,
+          altitude: altitude != null ? Number(altitude) : null,
+          speed: speed != null ? Number(speed) : null,
+          timestamp
+        }
 
-          const addedDist = lastPoint ? calculateHaversineDistance(lastPoint.lat, lastPoint.lng, latitude, longitude) : 0
-          const newDist = Math.round((distanceKm + addedDist) * 100) / 100
-          setDistanceKm(newDist)
-
-          // Speed in km/h — never fabricate a placeholder speed when GPS velocity & delta are unavailable
-          let curSpeed = null
-          if (speed != null && speed >= 0) {
-            curSpeed = Math.round(speed * 3.6 * 10) / 10
-          } else if (lastPoint && addedDist > 0 && newPoint.timestamp > lastPoint.timestamp) {
-            const deltaHrs = (newPoint.timestamp - lastPoint.timestamp) / 3600000
-            if (deltaHrs > 0) curSpeed = Math.round((addedDist / deltaHrs) * 10) / 10
-          }
-          setCurrentSpeedKmh(curSpeed)
-          if (curSpeed != null) setMaxSpeedKmh(prev => Math.max(prev, curSpeed))
-
-          const nextCoords = [...prevCoords, newPoint]
-          persistSession('running', nextCoords, newDist, curSpeed != null ? Math.max(maxSpeedKmh, curSpeed) : maxSpeedKmh)
-          return nextCoords
+        const assessment = assessGpsPoint(candidatePoint, prevPoint, {
+          maxAccuracyMeters: 30,
+          activity: activityRef.current,
+          minStepMeters: 1,
+          maxGapSeconds: 30
         })
-      }
 
-      const handleGpsError = (err) => {
-        setGpsError(err.message || t('GPS location unavailable'))
-      }
+        if (!assessment.accepted) {
+          if (assessment.reason === 'low_accuracy') {
+            setGpsWarning(t('Weak GPS signal (±{0}m > 30m) — waiting for accurate lock', Math.round(candidatePoint.accuracy || 0)))
+          } else if (assessment.reason === 'impossible_speed_jump' || assessment.reason === 'speed_spike') {
+            setGpsWarning(t('Ignored anomalous GPS jump ({0} km/h)', Math.round(assessment.speedKmh || 0)))
+          }
+          return
+        }
 
-      watchIdRef.current = navigator.geolocation.watchPosition(
-        handleGpsSuccess,
-        handleGpsError,
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 1000 }
-      )
-    } else {
-      if (watchIdRef.current != null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchIdRef.current)
-        watchIdRef.current = null
-      }
-    }
+        setGpsError(null)
+        setGpsWarning(null)
 
-    return () => {
-      if (watchIdRef.current != null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchIdRef.current)
-        watchIdRef.current = null
-      }
-    }
-  }, [status, distanceKm, maxSpeedKmh])
+        const hasSegmentBreak = Boolean(pendingSegmentBreakRef.current || assessment.segmentBreak)
+        if (pendingSegmentBreakRef.current) {
+          pendingSegmentBreakRef.current = false
+        }
 
-  // Control Handlers
+        const acceptedPoint = hasSegmentBreak
+          ? { ...candidatePoint, breakBefore: true }
+          : candidatePoint
+
+        const updatedCoords = [...prevList, acceptedPoint]
+        coordinatesRef.current = updatedCoords
+
+        // Continuous floating-point Haversine accumulation across contiguous active segments ONLY
+        const nextDistKm = calculateExactRouteDistanceKm(updatedCoords)
+        setCoordinates(updatedCoords)
+        setDistanceKm(nextDistKm)
+
+        // Update current speed only when valid and not after a break
+        if (speed != null && speed >= 0 && !Number.isNaN(Number(speed))) {
+          setCurrentSpeedKmh(Math.round(Number(speed) * 3.6 * 10) / 10)
+        } else if (!hasSegmentBreak && prevPoint && timestamp > prevPoint.timestamp && assessment.speedKmh != null) {
+          setCurrentSpeedKmh(Math.round(assessment.speedKmh * 10) / 10)
+        } else {
+          setCurrentSpeedKmh(null)
+        }
+
+        persistSessionSnapshot(
+          statusRef.current,
+          startTimeMsRef.current,
+          endTimeMsRef.current,
+          pausesRef.current,
+          updatedCoords,
+          activityRef.current
+        )
+      },
+      (err) => {
+        if (!err) return
+        if (err.code === 1) {
+          setGpsError(t('Location permission denied. Enable Location access for Safari/Browser in device Settings, then resume.'))
+        } else if (err.code === 2) {
+          setGpsError(t('GPS position unavailable. Move outdoors with a clear sky view.'))
+        } else if (err.code === 3) {
+          setGpsError(t('GPS signal timed out. Waiting for satellite lock...'))
+        } else {
+          setGpsError(err.message || t('Unable to acquire GPS fix.'))
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 15000
+      }
+    )
+
+    return clearActiveWatch
+  }, [status])
+
+  // Handlers
   const handleStart = () => {
-    startTimeRef.current = Date.now()
-    pausedTimeRef.current = 0
-    lastPauseStartRef.current = null
-    setStatus('running')
-    persistSession('running', [], 0, 0)
+    const now = Date.now()
+    sessionIdRef.current = 'cardio_' + uid()
+    startTimeMsRef.current = now
+    endTimeMsRef.current = null
+    pausesRef.current = []
+    coordinatesRef.current = []
+    pendingSegmentBreakRef.current = false
+
+    setPauses([])
+    setCoordinates([])
+    setDistanceKm(0)
+    setActiveSec(0)
+    setTotalElapsedSec(0)
+    setCurrentSpeedKmh(null)
+    setGpsError(null)
+    setGpsWarning(null)
+    setRecoveredSession(false)
+    setConfirmCancel(false)
+    setStatus('active')
+    persistSessionSnapshot('active', now, null, [], [], activity)
   }
 
   const handlePause = () => {
-    lastPauseStartRef.current = Date.now()
+    if (status !== 'active') return
+    const now = Date.now()
+    const nextPauses = [...pausesRef.current, { start: now, end: null }]
+    pausesRef.current = nextPauses
+    setPauses(nextPauses)
+    setCurrentSpeedKmh(null)
     setStatus('paused')
-    persistSession('paused', coordinates, distanceKm, maxSpeedKmh)
+    persistSessionSnapshot('paused', startTimeMsRef.current, null, nextPauses, coordinatesRef.current, activity)
   }
 
   const handleResume = () => {
-    if (lastPauseStartRef.current) {
-      pausedTimeRef.current += (Date.now() - lastPauseStartRef.current)
-      lastPauseStartRef.current = null
-    }
-    setStatus('running')
-    persistSession('running', coordinates, distanceKm, maxSpeedKmh)
+    if (status !== 'paused') return
+    const now = Date.now()
+    const nextPauses = pausesRef.current.map((p, idx) =>
+      idx === pausesRef.current.length - 1 && p.end == null ? { ...p, end: now } : p
+    )
+    pausesRef.current = nextPauses
+    // Mark that the next accepted GPS fix must NOT draw a straight line or add distance from the pre-pause fix
+    pendingSegmentBreakRef.current = true
+    setPauses(nextPauses)
+    setStatus('active')
+    persistSessionSnapshot('active', startTimeMsRef.current, null, nextPauses, coordinatesRef.current, activity)
   }
 
-  const handleFinish = async () => {
-    setStatus('finished')
-    persistSession('finished', [], 0, 0)
+  const handleStop = () => {
+    if (status !== 'active' && status !== 'paused') return
+    const now = Date.now()
+    endTimeMsRef.current = now
 
-    const durMin = Math.max(1, Math.round(elapsedSec / 60))
-    const durHours = elapsedSec / 3600
-    const hasReliableDistance = coordinates.length >= 2 && distanceKm > 0
-    const caloriesBurned = calculateMETCalories(activity, durHours, userWeight)
-    const stepsCount = hasReliableDistance ? calculateEstimatedSteps(distanceKm, userHeight, activity) : null
-
-    const entry = {
-      id: 'cardio_' + uid(),
-      d: todayISO(),
-      date: todayISO(),
-      activity,
-      activity_type: activity,
-      duration_min: durMin,
-      totalDurationMinutes: durMin,
-      distance_km: hasReliableDistance ? distanceKm : null,
-      distanceKm: hasReliableDistance ? distanceKm : null,
-      steps: stepsCount,
-      calories_burned: caloriesBurned,
-      max_speed_kmh: maxSpeedKmh || null,
-      avg_speed_kmh: hasReliableDistance && durHours > 0 ? Math.round((distanceKm / durHours) * 10) / 10 : null,
-      source: hasReliableDistance ? 'gps' : 'timer_only',
-      distance_method: hasReliableDistance ? 'gps' : 'unavailable',
-      calorie_method: 'met_formula',
-      coordinates,
-      createdAt: new Date().toISOString()
-    }
-
-    // Save to local store
-    logCardio(entry)
-
-    // Sync to backend cardio log table
-    try {
-      await api('/api/nutrition/cardio/save', {
-        method: 'POST',
-        body: JSON.stringify({
-          id: entry.id,
-          date: entry.d,
-          activity_type: entry.activity_type,
-          duration_min: entry.duration_min,
-          distance_km: entry.distance_km,
-          calories_burned: entry.calories_burned,
-          steps: entry.steps,
-          source: entry.source,
-          distance_method: entry.distance_method,
-          calorie_method: entry.calorie_method,
-          notes: hasReliableDistance
-            ? `${activity} GPS session: ${distanceKm} km in ${durMin} min`
-            : `${activity} timed session: ${durMin} min (GPS unavailable)`,
-          created_at: entry.createdAt
-        })
-      })
-    } catch (e) {
-      // Backend sync error handled gracefully
-    }
-
-    toast(hasReliableDistance
-      ? t('Cardio session saved! ({0} km, {1} kcal est.)', distanceKm, caloriesBurned)
-      : t('Cardio session saved! ({0} min, {1} kcal est.)', durMin, caloriesBurned))
-    if (onSaved) onSaved(entry)
-  }
-
-  const handleDiscard = () => {
-    setStatus('idle')
-    setElapsedSec(0)
-    setCoordinates([])
-    setDistanceKm(0)
+    // Close any open pause window
+    const nextPauses = pausesRef.current.map(p => (p.end == null ? { ...p, end: now } : p))
+    pausesRef.current = nextPauses
+    setPauses(nextPauses)
     setCurrentSpeedKmh(null)
-    setMaxSpeedKmh(0)
-    persistSession('idle', [], 0, 0)
+
+    const finalActive = calculateActiveElapsedSeconds(startTimeMsRef.current, nextPauses, 'stopped', now, now)
+    const finalTotal = calculateTotalElapsedSeconds(startTimeMsRef.current, now, now)
+    setActiveSec(finalActive)
+    setTotalElapsedSec(finalTotal)
+    setStatus('stopped')
+    persistSessionSnapshot('stopped', startTimeMsRef.current, now, nextPauses, coordinatesRef.current, activity)
+  }
+
+  const handleSave = async () => {
+    if (isSavingRef.current || status === 'completed') return
+    isSavingRef.current = true
+    setSaving(true)
+
+    const nowMs = endTimeMsRef.current || Date.now()
+    const finalActiveSec = Math.max(1, Math.round(calculateActiveElapsedSeconds(startTimeMsRef.current, pausesRef.current, 'stopped', nowMs, nowMs)))
+    const finalTotalSec = Math.max(finalActiveSec, Math.round(calculateTotalElapsedSeconds(startTimeMsRef.current, nowMs, nowMs)))
+    const finalDurationMin = Math.max(1, Math.round(finalActiveSec / 60))
+    const exactDistKm = calculateExactRouteDistanceKm(coordinatesRef.current)
+    const roundedDistKm = Math.round(exactDistKm * 100) / 100
+    const avgSpeedKmh = finalActiveSec > 0 && exactDistKm > 0
+      ? Math.round((exactDistKm / (finalActiveSec / 3600)) * 10) / 10
+      : 0
+    const estKcal = calculateMETCalories(activity, finalActiveSec / 3600, userWeight)
+    const startIso = startTimeMsRef.current ? new Date(startTimeMsRef.current).toISOString() : new Date().toISOString()
+    const endIso = new Date(nowMs).toISOString()
+    const sessionDate = todayISO()
+
+    const payload = {
+      id: sessionIdRef.current,
+      date: sessionDate,
+      activity_type: activity,
+      duration_min: finalDurationMin,
+      active_duration_sec: finalActiveSec,
+      total_elapsed_sec: finalTotalSec,
+      distance_km: roundedDistKm,
+      avg_speed_kmh: avgSpeedKmh,
+      calories_burned: estKcal,
+      start_time: startIso,
+      end_time: endIso,
+      pauses: pausesRef.current,
+      coordinates: coordinatesRef.current,
+      distance_method: 'gps_haversine',
+      calorie_method: 'met_estimate',
+      source: 'gps',
+      status: 'completed',
+      notes: sessionNotes.trim() || `GPS ${activity}: ${roundedDistKm} km (${splitCoordinatesIntoSegments(coordinatesRef.current).length} segment(s))`
+    }
+
+    try {
+      let synced = false
+      if (!isOffline) {
+        const res = await api('/api/nutrition/cardio/save', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        })
+        if (res?.ok) synced = true
+      }
+
+      logCardio({
+        ...payload,
+        syncStatus: synced ? 'synced' : 'pending_sync',
+        createdAt: endIso
+      })
+
+      try { localStorage.removeItem(ACTIVE_CARDIO_STORAGE_KEY) } catch {}
+      setStatus('completed')
+      toast(
+        synced
+          ? t('Saved {0} ({1} km) via GPS', activity, roundedDistKm)
+          : t('Saved offline locally ({0} km) — will sync later', roundedDistKm)
+      )
+      if (onSaved) onSaved(payload)
+      if (onClose) onClose()
+    } catch {
+      logCardio({
+        ...payload,
+        syncStatus: 'pending_sync',
+        createdAt: endIso
+      })
+      try { localStorage.removeItem(ACTIVE_CARDIO_STORAGE_KEY) } catch {}
+      setStatus('completed')
+      toast(t('Saved locally — backend sync failed'))
+      if (onSaved) onSaved(payload)
+      if (onClose) onClose()
+    } finally {
+      isSavingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  const handleCancel = () => {
+    if ((activeSec > 5 || coordinates.length > 0) && !confirmCancel) {
+      setConfirmCancel(true)
+      return
+    }
+    try { localStorage.removeItem(ACTIVE_CARDIO_STORAGE_KEY) } catch {}
+    startTimeMsRef.current = null
+    endTimeMsRef.current = null
+    pausesRef.current = []
+    coordinatesRef.current = []
+    setStatus('cancelled')
+    toast(t('Cardio session cancelled'))
     if (onClose) onClose()
   }
 
-  // Derived real-time calculations (never estimate speed or distance if GPS data is missing)
-  const hasGpsDist = coordinates.length >= 2 && distanceKm > 0
-  const paceDisplay = hasGpsDist ? formatPace(distanceKm, elapsedSec) : '—'
-  const stepsDisplay = hasGpsDist ? calculateEstimatedSteps(distanceKm, userHeight, activity) : 0
-  const caloriesDisplay = calculateMETCalories(activity, elapsedSec / 3600, userWeight)
-  const avgSpeedKmh = (hasGpsDist && elapsedSec > 0) ? Math.round((distanceKm / (elapsedSec / 3600)) * 10) / 10 : null
-
-  // Format digital timer string: HH:MM:SS or MM:SS
-  const formatTimer = (sec) => {
-    const h = Math.floor(sec / 3600)
-    const m = Math.floor((sec % 3600) / 60)
-    const s = sec % 60
-    if (h > 0) {
-      return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-    }
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-  }
-
-  // SVG Map Polyline Projection
-  const mapSvgData = useMemo(() => {
-    if (coordinates.length < 2) return null
-    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
-    for (const c of coordinates) {
-      if (c.lat < minLat) minLat = c.lat
-      if (c.lat > maxLat) maxLat = c.lat
-      if (c.lng < minLng) minLng = c.lng
-      if (c.lng > maxLng) maxLng = c.lng
-    }
-
-    const latSpan = Math.max(0.001, maxLat - minLat)
-    const lngSpan = Math.max(0.001, maxLng - minLng)
-
-    const mapW = 320
-    const mapH = 180
-    const pad = 24
-
-    const points = coordinates.map(c => {
-      const x = pad + ((c.lng - minLng) / lngSpan) * (mapW - 2 * pad)
-      // Invert Y because latitude increases northward
-      const y = (mapH - pad) - ((c.lat - minLat) / latSpan) * (mapH - 2 * pad)
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-
-    return {
-      svgPoints: points.join(' '),
-      startPoint: points[0],
-      endPoint: points[points.length - 1],
-      width: mapW,
-      height: mapH
-    }
-  }, [coordinates])
+  const avgSpeedDisplay = activeSec > 0 && distanceKm > 0
+    ? Math.round((distanceKm / (activeSec / 3600)) * 10) / 10
+    : 0
+  const paceDisplay = formatPace(distanceKm, activeSec)
+  const caloriesDisplay = calculateMETCalories(activity, activeSec / 3600, userWeight)
+  const segments = useMemo(() => splitCoordinatesIntoSegments(coordinates), [coordinates])
 
   return (
-    <div
-      className="cardio-tracker-modal"
-      style={{
-        padding: '16px 14px 24px',
-        maxHeight: '90vh',
-        overflowY: 'auto',
-        WebkitOverflowScrolling: 'touch',
-        background: 'var(--bg, #09090B)',
-        color: '#FFFFFF'
-      }}
-    >
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+    <div style={{ padding: '4px 4px 16px', maxWidth: 460, margin: '0 auto', color: 'var(--label, #F5F5F5)' }}>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: 'var(--label)' }}>
-            {t('IRONX Cardio GPS Tracker')}
-          </h2>
-          <div style={{ fontSize: 11, color: 'var(--label-2)', marginTop: 2 }}>
-            {t('Precision outdoor tracking with route mapping')}
+          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#FFFFFF' }}>
+            {t('Outdoor GPS Cardio')}
+          </h3>
+          <div style={{ fontSize: 11, color: '#A1A1AA', marginTop: 2 }}>
+            {status === 'idle' && t('Browser GPS · Ready to start')}
+            {status === 'active' && t('Live GPS tracking active')}
+            {status === 'paused' && t('Tracking paused · GPS watcher stopped')}
+            {status === 'stopped' && t('Session stopped · Review & Save')}
           </div>
         </div>
-
-        {/* GPS Signal Indicator */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--surface-2, #18181C)', padding: '4px 10px', borderRadius: 9999, border: '1px solid var(--borders, #303036)' }}>
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              background: gpsError ? 'var(--coral, #FF6B6B)' : (gpsAccuracy != null && gpsAccuracy <= 20 ? 'var(--mint, #10B981)' : '#F59E0B')
-            }}
-          />
-          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--label-2)' }}>
-            {gpsError ? t('GPS Error') : gpsAccuracy != null ? `GPS: ±${gpsAccuracy}m` : t('GPS Ready')}
-          </span>
-        </div>
-      </div>
-
-      {/* Activity Selector Tabs (Disabled while actively running) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 16 }}>
-        {['Walking', 'Jogging', 'Running', 'Cycling'].map(act => (
+        {onClose && (
           <button
-            key={act}
             type="button"
-            disabled={status === 'running' || status === 'paused'}
-            onClick={() => setActivity(act)}
-            style={{
-              padding: '8px 4px',
-              borderRadius: 10,
-              border: activity === act ? '1px solid var(--theme-accent, #F5F5F5)' : '1px solid var(--borders, #303036)',
-              background: activity === act ? 'var(--borders, #303036)' : 'var(--surface-2, #18181C)',
-              color: activity === act ? 'var(--theme-accent, #F5F5F5)' : 'var(--label-2)',
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: status === 'idle' ? 'pointer' : 'default',
-              opacity: (status === 'running' || status === 'paused') && activity !== act ? 0.4 : 1
-            }}
+            className="iconbtn"
+            onClick={onClose}
+            aria-label={t('Close')}
+            style={{ background: '#242429', border: '1px solid #303036', color: '#F5F5F5' }}
           >
-            {t(act)}
+            <Icon name="xmark" size={16} />
           </button>
-        ))}
-      </div>
-
-      {/* Main Digital HUD Timer & Distance */}
-      <div
-        style={{
-          background: 'var(--surface-2, #18181C)',
-          border: '1px solid var(--borders, #303036)',
-          borderRadius: 14,
-          padding: '16px 14px',
-          textAlign: 'center',
-          marginBottom: 14,
-          boxShadow: '0 4px 20px rgba(0,0,0,0.4)'
-        }}
-      >
-        <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--label-2)', letterSpacing: '0.05em' }}>
-          {status === 'running' ? t('Session in Progress') : status === 'paused' ? t('Session Paused') : t('Ready to Track')}
-        </div>
-
-        <div style={{ fontSize: 44, fontWeight: 900, fontFamily: 'monospace', color: 'var(--label)', margin: '4px 0', letterSpacing: '-0.02em' }}>
-          {formatTimer(elapsedSec)}
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'baseline', gap: 6 }}>
-          <span style={{ fontSize: 32, fontWeight: 800, color: 'var(--theme-accent, #F5F5F5)' }}>
-            {distanceKm.toFixed(2)}
-          </span>
-          <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--label-2)' }}>km</span>
-        </div>
-      </div>
-
-      {/* Live Route Polyline Map */}
-      <div
-        style={{
-          background: '#0D0D10',
-          border: '1px solid var(--borders, #303036)',
-          borderRadius: 14,
-          height: 190,
-          position: 'relative',
-          overflow: 'hidden',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          marginBottom: 14
-        }}
-      >
-        {/* Coordinate Grid Background */}
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            backgroundImage: 'radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)',
-            backgroundSize: '16px 16px',
-            opacity: 0.7
-          }}
-        />
-
-        {mapSvgData ? (
-          <svg width={mapSvgData.width} height={mapSvgData.height} style={{ width: '100%', height: '100%' }}>
-            {/* Projected Route Polyline */}
-            <polyline
-              points={mapSvgData.svgPoints}
-              fill="none"
-              stroke="var(--theme-accent, #F5F5F5)"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            {/* Start Pin */}
-            {mapSvgData.startPoint && (
-              <circle
-                cx={mapSvgData.startPoint.split(',')[0]}
-                cy={mapSvgData.startPoint.split(',')[1]}
-                r="5"
-                fill="#A1A1AA"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-            )}
-            {/* Current Beacon Pin */}
-            {mapSvgData.endPoint && (
-              <circle
-                cx={mapSvgData.endPoint.split(',')[0]}
-                cy={mapSvgData.endPoint.split(',')[1]}
-                r="6"
-                fill="#FFFFFF"
-                stroke="#09090B"
-                strokeWidth="2"
-              />
-            )}
-          </svg>
-        ) : (
-          <div style={{ textAlign: 'center', color: 'var(--label-3)', fontSize: 12, zIndex: 1 }}>
-            <Icon name="navigation" size={24} style={{ marginBottom: 6, opacity: 0.6 }} />
-            <div>{status === 'running' ? t('Acquiring GPS route path...') : t('Start session to track live GPS route')}</div>
-          </div>
         )}
+      </div>
 
-        <div style={{ position: 'absolute', bottom: 8, right: 10, fontSize: 10, color: 'rgba(255,255,255,0.4)', background: 'rgba(0,0,0,0.6)', padding: '2px 6px', borderRadius: 4 }}>
-          {coordinates.length} {t('GPS Points')}
+      {/* Recovery Notice */}
+      {recoveredSession && status !== 'idle' && (
+        <div style={{ background: '#242429', border: '1px solid #3F3F46', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#E4E4E7', marginBottom: 10 }}>
+          {t('Recovered in-progress session ({0} points kept safely).', coordinates.length)}
+        </div>
+      )}
+
+      {/* Offline Fallback Notice */}
+      {isOffline && (
+        <div style={{ background: '#242429', border: '1px solid #52525B', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#F5F5F5', marginBottom: 10 }}>
+          {t('Offline mode: GPS route still works outdoors using the offline vector canvas and saves locally.')}
+        </div>
+      )}
+
+      {/* iPhone Safari Foreground Warning before Start */}
+      {status === 'idle' && (
+        <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 10, padding: '10px 12px', fontSize: 11, color: '#D4D4D8', marginBottom: 12, lineHeight: 1.45 }}>
+          <strong style={{ color: '#FFFFFF' }}>{t('iPhone Safari PWA Tip:')}</strong>{' '}
+          {t('Keep IRONX open in the foreground during your outdoor workout. Locking your screen or switching apps pauses iOS browser GPS updates.')}
+        </div>
+      )}
+
+      {/* Activity Type Selector (locked while active/paused/stopped) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 14 }}>
+        {ACTIVITIES.map(act => {
+          const isSelected = activity === act.id
+          const disabled = status !== 'idle'
+          return (
+            <button
+              key={act.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => setActivity(act.id)}
+              style={{
+                padding: '9px 6px',
+                borderRadius: 10,
+                background: isSelected ? '#F5F5F5' : '#18181C',
+                color: isSelected ? '#09090B' : '#A1A1AA',
+                border: `1px solid ${isSelected ? '#FFFFFF' : '#303036'}`,
+                fontSize: 11,
+                fontWeight: isSelected ? 800 : 600,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 4,
+                opacity: disabled && !isSelected ? 0.45 : 1,
+                cursor: disabled ? 'not-allowed' : 'pointer'
+              }}
+            >
+              <Icon name={act.icon} size={15} />
+              <span>{t(act.label)}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Primary Hero Distance & Duration Readout */}
+      <div style={{ background: '#18181C', border: '1px solid #303036', borderRadius: 14, padding: '14px 16px', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <div>
+            <div style={{ fontSize: 10, color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase' }}>{t('Distance (GPS)')}</div>
+            <div style={{ fontSize: 30, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+              {distanceKm.toFixed(2)} <span style={{ fontSize: 13, fontWeight: 700, color: '#A1A1AA' }}>km</span>
+            </div>
+          </div>
+
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 10, color: '#9CA3AF', fontWeight: 700, textTransform: 'uppercase' }}>{t('Active Time')}</div>
+            <div style={{ fontSize: 28, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+              {formatDurationClock(activeSec)}
+            </div>
+            {totalElapsedSec > activeSec + 1 && (
+              <div style={{ fontSize: 10, color: '#9CA3AF', marginTop: 2 }}>
+                {t('Elapsed:')} {formatDurationClock(totalElapsedSec)}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* GPS Signal Status Bar */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, paddingTop: 8, borderTop: '1px solid #27272A' }}>
+          <span style={{ color: '#A1A1AA' }}>
+            {status === 'active'
+              ? (gpsAccuracy != null ? `${t('GPS Accuracy')}: ±${gpsAccuracy}m` : t('Waiting for GPS fix...'))
+              : status === 'paused'
+                ? t('Paused — GPS stopped')
+                : status === 'stopped'
+                  ? `${segments.length} ${t('route segment(s) recorded')}`
+                  : t('GPS starts when you press Start')}
+          </span>
+          <span style={{ color: gpsAccuracy != null && gpsAccuracy <= 20 ? '#E4E4E7' : '#A1A1AA', fontWeight: 700 }}>
+            {gpsAccuracy != null ? (gpsAccuracy <= 20 ? t('Strong Lock') : gpsAccuracy <= 30 ? t('Fair Lock') : t('Weak Signal')) : '—'}
+          </span>
         </div>
       </div>
 
-      {/* Real-time Metrics Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 18, textAlign: 'center' }}>
-        <div style={{ background: 'var(--surface-2, #18181C)', padding: '10px 4px', borderRadius: 10, border: '1px solid var(--borders, #303036)' }}>
-          <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{t('Pace')}</div>
-          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--label)', marginTop: 4 }}>{paceDisplay}</div>
+      {/* GPS Errors / Warnings */}
+      {gpsError && (
+        <div style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: 10, padding: '8px 12px', fontSize: 11, color: '#FCA5A5', marginBottom: 10 }}>
+          {gpsError}
+        </div>
+      )}
+      {!gpsError && gpsWarning && (
+        <div style={{ background: '#242429', border: '1px solid #52525B', borderRadius: 10, padding: '7px 12px', fontSize: 11, color: '#E4E4E7', marginBottom: 10 }}>
+          {gpsWarning}
+        </div>
+      )}
+
+      {/* Multi-Segment Offline Vector Route Map */}
+      <div style={{ marginBottom: 12 }}>
+        <CardioRouteSvg coordinates={coordinates} height={155} />
+      </div>
+
+      {/* Live Metrics Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 14, textAlign: 'center' }}>
+        <div style={{ background: '#18181C', padding: '10px 4px', borderRadius: 10, border: '1px solid #303036' }}>
+          <div style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', fontWeight: 700 }}>{t('Pace')}</div>
+          <div style={{ fontSize: 13, fontWeight: 800, color: '#FFFFFF', marginTop: 4 }}>{paceDisplay}</div>
         </div>
 
-        <div style={{ background: 'var(--surface-2, #18181C)', padding: '10px 4px', borderRadius: 10, border: '1px solid var(--borders, #303036)' }}>
-          <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{t('Speed')}</div>
-          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--label)', marginTop: 4 }}>
+        <div style={{ background: '#18181C', padding: '10px 4px', borderRadius: 10, border: '1px solid #303036' }}>
+          <div style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', fontWeight: 700 }}>{t('Speed')}</div>
+          <div style={{ fontSize: 13, fontWeight: 800, color: '#FFFFFF', marginTop: 4 }}>
             {currentSpeedKmh != null ? <>{currentSpeedKmh} <span style={{ fontSize: 9 }}>km/h</span></> : '—'}
           </div>
         </div>
 
-        <div style={{ background: 'var(--surface-2, #18181C)', padding: '10px 4px', borderRadius: 10, border: '1px solid var(--borders, #303036)' }}>
-          <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{activity === 'Cycling' ? t('Avg Speed') : t('Steps (Est)')}</div>
-          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--label)', marginTop: 4 }}>
-            {activity === 'Cycling' ? (avgSpeedKmh != null ? `${avgSpeedKmh} km/h` : '—') : (stepsDisplay > 0 ? stepsDisplay.toLocaleString() : '—')}
+        <div style={{ background: '#18181C', padding: '10px 4px', borderRadius: 10, border: '1px solid #303036' }}>
+          <div style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', fontWeight: 700 }}>{t('Avg Speed')}</div>
+          <div style={{ fontSize: 13, fontWeight: 800, color: '#FFFFFF', marginTop: 4 }}>
+            {avgSpeedDisplay > 0 ? <>{avgSpeedDisplay} <span style={{ fontSize: 9 }}>km/h</span></> : '—'}
           </div>
         </div>
 
-        <div style={{ background: 'var(--surface-2, #18181C)', padding: '10px 4px', borderRadius: 10, border: '1px solid var(--borders, #303036)' }}>
-          <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{t('Calories')}</div>
-          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--theme-accent, #F5F5F5)', marginTop: 4 }}>{caloriesDisplay} <span style={{ fontSize: 9 }}>kcal</span></div>
+        <div style={{ background: '#18181C', padding: '10px 4px', borderRadius: 10, border: '1px solid #303036' }}>
+          <div style={{ fontSize: 10, color: '#9CA3AF', textTransform: 'uppercase', fontWeight: 700 }}>{t('Calories')}</div>
+          <div style={{ fontSize: 13, fontWeight: 800, color: '#FFFFFF', marginTop: 4 }}>
+            {caloriesDisplay} <span style={{ fontSize: 9 }}>kcal</span>
+          </div>
         </div>
       </div>
 
-      {/* Control Buttons Bar */}
-      <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+      {/* Optional Session Note during Stop Review */}
+      {status === 'stopped' && (
+        <div style={{ marginBottom: 12 }}>
+          <input
+            type="text"
+            value={sessionNotes}
+            onChange={(e) => setSessionNotes(e.target.value)}
+            placeholder={t('Optional workout note (e.g., Morning park loop)')}
+            style={{
+              width: '100%',
+              background: '#111114',
+              border: '1px solid #303036',
+              borderRadius: 10,
+              padding: '9px 12px',
+              color: '#F5F5F5',
+              fontSize: 12
+            }}
+          />
+        </div>
+      )}
+
+      {/* Cancel Confirmation Prompt */}
+      {confirmCancel && (
+        <div style={{ background: '#242429', border: '1px solid #EF4444', borderRadius: 10, padding: '10px 12px', marginBottom: 12, fontSize: 12 }}>
+          <div style={{ fontWeight: 700, color: '#FFFFFF', marginBottom: 6 }}>
+            {t('Discard this cardio session? GPS data will be cleared.')}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="secondary" onClick={() => setConfirmCancel(false)} style={{ flex: 1, fontSize: 12 }}>
+              {t('Keep Session')}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={handleCancel}
+              style={{ flex: 1, fontSize: 12, background: 'rgba(239,68,68,0.18)', color: '#FCA5A5', borderColor: '#EF4444' }}
+            >
+              {t('Confirm Cancel')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Explicit Action Controls: Start / Pause / Resume / Stop / Save / Cancel */}
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
         {status === 'idle' && (
           <Button
             variant="acc"
             onClick={handleStart}
-            style={{ width: '100%', padding: '12px 20px', fontWeight: 800, fontSize: 15 }}
+            style={{ width: '100%', padding: '12px 18px', fontWeight: 800, fontSize: 15 }}
           >
-            ▶ {t('Start Outdoor {0}', t(activity))}
+            ▶ {t('Start')}
           </Button>
         )}
 
-        {status === 'running' && (
+        {status === 'active' && (
           <>
             <Button
               variant="secondary"
               onClick={handlePause}
-              style={{ flex: 1, padding: '12px 14px', fontWeight: 700 }}
+              style={{ flex: 1, padding: '12px 12px', fontWeight: 700 }}
             >
               ⏸ {t('Pause')}
             </Button>
             <Button
               variant="acc"
-              onClick={handleFinish}
-              style={{ flex: 1.5, padding: '12px 14px', fontWeight: 800 }}
+              onClick={handleStop}
+              style={{ flex: 1.2, padding: '12px 12px', fontWeight: 800 }}
             >
-              ✓ {t('Finish & Save')}
+              ■ {t('Stop')}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={handleCancel}
+              style={{ padding: '12px 12px', fontWeight: 600, color: '#FCA5A5' }}
+            >
+              {t('Cancel')}
             </Button>
           </>
         )}
@@ -560,24 +732,45 @@ export default function CardioTracker({ onClose, onSaved }) {
           <>
             <Button
               variant="secondary"
-              onClick={handleDiscard}
-              style={{ flex: 1, padding: '12px 14px', fontWeight: 600, color: 'var(--coral, #FF6B6B)' }}
-            >
-              ✕ {t('Discard')}
-            </Button>
-            <Button
-              variant="secondary"
               onClick={handleResume}
-              style={{ flex: 1, padding: '12px 14px', fontWeight: 700 }}
+              style={{ flex: 1.2, padding: '12px 12px', fontWeight: 800 }}
             >
               ▶ {t('Resume')}
             </Button>
             <Button
               variant="acc"
-              onClick={handleFinish}
-              style={{ flex: 1.5, padding: '12px 14px', fontWeight: 800 }}
+              onClick={handleStop}
+              style={{ flex: 1.2, padding: '12px 12px', fontWeight: 800 }}
             >
-              ✓ {t('Finish & Save')}
+              ■ {t('Stop')}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={handleCancel}
+              style={{ padding: '12px 12px', fontWeight: 600, color: '#FCA5A5' }}
+            >
+              {t('Cancel')}
+            </Button>
+          </>
+        )}
+
+        {status === 'stopped' && (
+          <>
+            <Button
+              variant="secondary"
+              onClick={handleCancel}
+              disabled={saving}
+              style={{ flex: 1, padding: '12px 12px', fontWeight: 700, color: '#FCA5A5' }}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              variant="acc"
+              onClick={handleSave}
+              disabled={saving}
+              style={{ flex: 2, padding: '12px 16px', fontWeight: 800 }}
+            >
+              {saving ? t('Saving...') : `✓ ${t('Save')}`}
             </Button>
           </>
         )}

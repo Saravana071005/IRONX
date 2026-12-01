@@ -65,10 +65,10 @@ export function generateExpertReportObservations(data = {}) {
   const steps = Number(stepsData?.steps) || 0
   if (steps > 0) {
     const pct = stepGoal > 0 ? Math.round((steps / stepGoal) * 100) : 0
-    const srcLabel = stepsData?.source === 'apple_health' ? 'Apple Health' : (stepsData?.source || 'Verified Log')
+    const srcLabel = stepsData?.source && stepsData.source !== 'none' ? stepsData.source : 'Verified Log'
     observations.push(`Daily step count: ${steps.toLocaleString()} steps (${pct}% of ${stepGoal.toLocaleString()} goal, source: ${srcLabel}).`)
   } else {
-    observations.push('Daily steps: No data recorded or synchronized for this date.')
+    observations.push('Daily steps: No data recorded for this date.')
   }
 
   // 5. Cardio & Strength Training
@@ -345,11 +345,9 @@ export function buildExpertDailyReportPdf(reportData = {}) {
   const waterLitres = Math.round((waterMl / 1000) * 100) / 100
 
   const stepsVal = Number(stepsData?.steps) || 0
-  const stepSource = stepsData?.source === 'apple_health'
-    ? 'Apple Health (HealthKit)'
-    : stepsData?.source === 'manual_import'
-      ? 'Manual Verified Import'
-      : (stepsData?.source && stepsData.source !== 'none' ? stepsData.source : null)
+  const stepSource = stepsData?.source === 'manual_import'
+    ? 'Manual Verified Import'
+    : (stepsData?.source && stepsData.source !== 'none' ? stepsData.source : null)
 
   const cardioDur = cardio.reduce((s, c) => s + (Number(c.duration_min ?? c.totalDurationMinutes) || 0), 0)
   const cardioDist = Math.round(cardio.reduce((s, c) => s + (Number(c.distance_km ?? c.distanceKm) || 0), 0) * 100) / 100
@@ -500,7 +498,7 @@ export function buildExpertDailyReportPdf(reportData = {}) {
   const cardioTableRows = cardio.length > 0
     ? cardio.map(c => [
         c.activity_type || c.activity || 'Cardio',
-        c.source === 'apple_health' ? 'HealthKit' : (c.source === 'gps' ? 'GPS' : 'Manual'),
+        c.source === 'gps' ? 'GPS' : (c.source === 'timer_only' ? 'Timer' : 'Manual'),
         c.duration_min != null ? `${c.duration_min} min` : 'No data recorded',
         c.distance_km != null ? `${c.distance_km} km` : 'No data recorded',
         c.avg_speed_kmh != null ? `${c.avg_speed_kmh} km/h` : 'No data recorded',

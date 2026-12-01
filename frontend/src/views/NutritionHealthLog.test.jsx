@@ -21,7 +21,7 @@ describe('Daily Health Log & Nutrition Resilience', () => {
     expect(html).toContain('Daily Health Log')
     expect(html).toContain('Meals &amp; Water')
     expect(html).toContain('Body Weight')
-    expect(html).toContain('Steps &amp; Cardio')
+    expect(html).toContain('GPS Cardio')
     expect(html).toContain('Strength Log')
     expect(html).toContain('Expert Report')
   })

@@ -617,13 +617,21 @@ export const useStore = create((set, get) => {
         caloriesBurned: entry.caloriesBurned != null ? Number(entry.caloriesBurned) : (entry.calories_burned != null ? Number(entry.calories_burned) : null),
         calories_burned: entry.calories_burned != null ? Number(entry.calories_burned) : (entry.caloriesBurned != null ? Number(entry.caloriesBurned) : null),
         notes: entry.notes || null,
-        startTime: entry.startTime || null,
-        endTime: entry.endTime || null,
-        distanceMethod: entry.distanceMethod || null,
-        calorieMethod: entry.calorieMethod || null,
-        source: entry.source || 'apple_health',
-        syncStatus: entry.syncStatus || 'synced',
-        createdAt: entry.createdAt || new Date().toISOString()
+        startTime: entry.startTime || entry.start_time || null,
+        start_time: entry.start_time || entry.startTime || null,
+        endTime: entry.endTime || entry.end_time || null,
+        end_time: entry.end_time || entry.endTime || null,
+        total_elapsed_sec: entry.total_elapsed_sec != null ? Number(entry.total_elapsed_sec) : (entry.totalElapsedSec != null ? Number(entry.totalElapsedSec) : null),
+        active_duration_sec: entry.active_duration_sec != null ? Number(entry.active_duration_sec) : (entry.activeDurationSec != null ? Number(entry.activeDurationSec) : null),
+        avg_speed_kmh: entry.avg_speed_kmh != null ? Number(entry.avg_speed_kmh) : (entry.avgSpeedKmh != null ? Number(entry.avgSpeedKmh) : null),
+        coordinates: Array.isArray(entry.coordinates) ? entry.coordinates : [],
+        pauses: Array.isArray(entry.pauses) ? entry.pauses : [],
+        status: entry.status || 'completed',
+        distanceMethod: entry.distanceMethod || entry.distance_method || null,
+        calorieMethod: entry.calorieMethod || entry.calorie_method || null,
+        source: entry.source || 'manual',
+        syncStatus: entry.syncStatus || entry.sync_status || 'synced',
+        createdAt: entry.createdAt || entry.created_at || new Date().toISOString()
       }
       get().update(s => {
         s.cardioLogs = s.cardioLogs || []

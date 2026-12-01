@@ -10,10 +10,11 @@ import {
   cardioSheet,
   confirmSheet,
   FinishSummary,
-  cardioWalkingTrackerSheet,
-  gpsCardioTrackerSheet
+  gpsCardioTrackerSheet,
+  cardioRouteDetailSheet
 } from '../sheets.jsx'
-import DailyStepsCard from '../components/DailyStepsCard.jsx'
+import { CardioRouteSvg } from '../components/CardioRouteModal.jsx'
+import { ACTIVE_CARDIO_STORAGE_KEY } from '../components/CardioTracker.jsx'
 import DailyMealTracker from '../components/DailyMealTracker.jsx'
 import HealthBodyWeightSection from '../components/HealthBodyWeightSection.jsx'
 import ExpertDailyReportSection from '../components/ExpertDailyReportSection.jsx'
@@ -24,7 +25,6 @@ import {
 } from '../components/HealthLogModals.jsx'
 import { nav } from '../lib/nav.js'
 import { EXIDX } from '../lib/exercises.js'
-import { fetchDailyStepSummary, fetchDailyStepsHistory } from '../lib/appleHealth.js'
 import {
   AddDietPlanPdfModal,
   CheatMealModal
@@ -38,7 +38,7 @@ import {
 const SWIPE_SECTIONS = [
   { id: 'meals', label: 'Meals & Water', icon: 'apple' },
   { id: 'weight', label: 'Body Weight', icon: 'scale' },
-  { id: 'cardio', label: 'Steps & Cardio', icon: 'figureRun' },
+  { id: 'cardio', label: 'GPS Cardio', icon: 'figureRun' },
   { id: 'strength', label: 'Strength Log', icon: 'dumbbell' },
   { id: 'report', label: 'Expert Report', icon: 'file' }
 ]
@@ -72,7 +72,6 @@ function formatCardioAvgSpeed(durationMin, distanceKm, explicitAvg) {
 
 function formatCardioSource(c) {
   const src = String(c?.source || '').toLowerCase()
-  if (src === 'apple_health' || src === 'healthkit') return 'HealthKit'
   if (src === 'gps') return 'GPS'
   if (src === 'timer_only') return 'Timer'
   if (c?.steps > 0 && !src) return 'Session Steps'
@@ -110,10 +109,11 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
   const [weightLogs, setWeightLogs] = useState([])
   const [weightStats, setWeightStats] = useState(null)
 
-  // Steps & history for Expert Report and summary
+  // Steps, cardio history & water history for Expert Report and summary
   const [dailyStepsData, setDailyStepsData] = useState(null)
   const [stepsHistory, setStepsHistory] = useState([])
   const [waterHistory, setWaterHistory] = useState([])
+  const [cardioHistory, setCardioHistory] = useState([])
 
   // Daily health log states
   const [foods, setFoods] = useState(() => {
@@ -245,14 +245,12 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
     }
   }, [S.meals, user?.id])
 
-  const loadAdaptiveAndMeta = useCallback(async (targetDate) => {
-    const d = targetDate || date
-    const [goalsRes, weightsRes, waterHistRes, stepSumRes, stepHistRes] = await Promise.allSettled([
+  const loadAdaptiveAndMeta = useCallback(async () => {
+    const [goalsRes, weightsRes, waterHistRes, cardioHistRes] = await Promise.allSettled([
       api('/api/nutrition/canonical-goal'),
       api('/api/nutrition/weight-logs?limit=30'),
       api('/api/nutrition/water/history?limit=7'),
-      fetchDailyStepSummary(d),
-      fetchDailyStepsHistory(7)
+      api('/api/nutrition/cardio/history?limit=25')
     ])
 
     if (goalsRes.status === 'fulfilled' && goalsRes.value?.ok) {
@@ -269,13 +267,10 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
     if (waterHistRes.status === 'fulfilled' && waterHistRes.value?.ok) {
       setWaterHistory(waterHistRes.value.history || [])
     }
-    if (stepSumRes.status === 'fulfilled' && stepSumRes.value) {
-      setDailyStepsData(stepSumRes.value)
+    if (cardioHistRes.status === 'fulfilled' && cardioHistRes.value?.ok) {
+      setCardioHistory(cardioHistRes.value.logs || [])
     }
-    if (stepHistRes.status === 'fulfilled' && stepHistRes.value?.ok) {
-      setStepsHistory(stepHistRes.value.history || [])
-    }
-  }, [date])
+  }, [])
 
   const loadDayData = useCallback(async (d) => {
     const storeDayMeals = (S.meals || []).filter(m => m && (m.date === d || m.d === d)).map(m => ({
@@ -395,12 +390,20 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
     storeCardio.forEach(c => {
       map.set(c.id, {
         id: c.id,
+        date: c.date || c.d || date,
         activity_type: c.activity || c.activity_type || 'Walking',
         duration_min: c.totalDurationMinutes || c.duration_min || (Number(c.durationHours || 0) * 60 + Number(c.durationMinutes || 0)),
+        active_duration_sec: c.active_duration_sec ?? null,
+        total_elapsed_sec: c.total_elapsed_sec ?? null,
         distance_km: c.distanceKm != null ? c.distanceKm : c.distance_km,
         steps: c.steps || null,
         avg_speed_kmh: c.avg_speed_kmh || null,
         calories_burned: c.calories_burned != null ? c.calories_burned : null,
+        coordinates: Array.isArray(c.coordinates) ? c.coordinates : [],
+        pauses: Array.isArray(c.pauses) ? c.pauses : [],
+        start_time: c.start_time || c.startTime || null,
+        end_time: c.end_time || c.endTime || null,
+        status: c.status || 'completed',
         source: c.source || 'manual',
         created_at: c.createdAt || c.created_at || null,
         notes: c.notes || ''
@@ -411,6 +414,57 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
     })
     return Array.from(map.values())
   }, [S.cardioLogs, cardio, date])
+
+  // Full cardio session history across all dates (backend + local store)
+  const allCardioHistory = useMemo(() => {
+    const map = new Map()
+    for (const c of (S.cardioLogs || [])) {
+      if (!c || !c.id) continue
+      const dStr = c.date || c.d || (typeof c.createdAt === 'string' ? c.createdAt.slice(0, 10) : date)
+      map.set(c.id, {
+        id: c.id,
+        date: dStr,
+        activity_type: c.activity_type || c.activity || 'Walking',
+        duration_min: c.duration_min || c.totalDurationMinutes || 0,
+        active_duration_sec: c.active_duration_sec ?? null,
+        total_elapsed_sec: c.total_elapsed_sec ?? null,
+        distance_km: c.distance_km != null ? c.distance_km : c.distanceKm,
+        avg_speed_kmh: c.avg_speed_kmh ?? null,
+        calories_burned: c.calories_burned ?? null,
+        coordinates: Array.isArray(c.coordinates) ? c.coordinates : [],
+        pauses: Array.isArray(c.pauses) ? c.pauses : [],
+        start_time: c.start_time || c.startTime || null,
+        end_time: c.end_time || c.endTime || null,
+        status: c.status || 'completed',
+        source: c.source || 'manual',
+        created_at: c.created_at || c.createdAt || null,
+        notes: c.notes || ''
+      })
+    }
+    for (const c of cardioHistory) {
+      if (!c || !c.id) continue
+      map.set(c.id, c)
+    }
+    return Array.from(map.values())
+      .sort((a, b) => String(b.created_at || b.date || '').localeCompare(String(a.created_at || a.date || '')))
+      .slice(0, 20)
+  }, [S.cardioLogs, cardioHistory, date])
+
+  // Active/paused GPS draft detection for route & reload recovery
+  const pendingGpsSession = useMemo(() => {
+    try {
+      if (typeof localStorage === 'undefined') return null
+      const raw = localStorage.getItem(ACTIVE_CARDIO_STORAGE_KEY)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (parsed && (parsed.status === 'active' || parsed.status === 'running' || parsed.status === 'paused' || parsed.status === 'stopped')) {
+        return parsed
+      }
+      return null
+    } catch {
+      return null
+    }
+  }, [childRefreshKey, activeSlide, cardio.length, S.cardioLogs?.length])
 
   // Completed strength workouts for selected date from S.workouts (source of truth!)
   const completedWorkoutsForDay = useMemo(() => {
@@ -1623,17 +1677,28 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
           />
         </section>
 
-        {/* SLIDE 2: STEPS & CARDIO */}
-        <section className="health-swipe-slide" aria-label={t('Steps & Cardio')}>
-          <DailyStepsCard
-            key={`dsc_${date}_${childRefreshKey}`}
-            date={date}
-            onStartWalk={() => cardioWalkingTrackerSheet(() => {
-              loadDayData(date)
-              loadAdaptiveAndMeta(date)
-            })}
-            onStepsUpdated={() => loadAdaptiveAndMeta(date)}
-          />
+        {/* SLIDE 2: GPS CARDIO */}
+        <section className="health-swipe-slide" aria-label={t('GPS Cardio')} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Active GPS Session Recovery Banner */}
+          {pendingGpsSession && (
+            <div style={{ background: '#242429', border: '1px solid #FFFFFF', borderRadius: 14, padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 800, color: '#FFFFFF' }}>
+                  {t('GPS Session In Progress ({0})', pendingGpsSession.activity || 'Cardio')}
+                </div>
+                <div style={{ fontSize: 11, color: '#A1A1AA', marginTop: 2 }}>
+                  {t('Status: {0} · {1} points recorded', pendingGpsSession.status, (pendingGpsSession.coordinates || []).length)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => gpsCardioTrackerSheet(() => { loadDayData(date); loadAdaptiveAndMeta(); setChildRefreshKey(k => k + 1); })}
+                style={{ background: '#FFFFFF', color: '#09090B', borderRadius: 9999, padding: '7px 14px', fontSize: 12, fontWeight: 800, whiteSpace: 'nowrap' }}
+              >
+                {t('Resume Tracker')}
+              </button>
+            </div>
+          )}
 
           {/* Cardio Activity Log */}
           <div className="card" style={{ background: '#1C1C20', border: '1px solid #303036', borderRadius: 16, padding: '16px 18px' }}>
@@ -1643,30 +1708,23 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
                   <Icon name="figureRun" size={16} />
                 </div>
                 <div>
-                  <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0, color: '#F5F5F5' }}>{t('Cardio Activity Log')}</h2>
-                  <div style={{ fontSize: 11, color: '#A1A1AA' }}>{t('Walking, running, jogging & cycling with strict provenance')}</div>
+                  <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0, color: '#F5F5F5' }}>{t('GPS Cardio & Activity Log')}</h2>
+                  <div style={{ fontSize: 11, color: '#A1A1AA' }}>{t('Walking, jogging, running & cycling tracked via live browser GPS')}</div>
                 </div>
               </div>
 
-              {/* Start / Stop Session & Manual Entry Controls */}
+              {/* Start Outdoor GPS Session & Manual Entry Controls */}
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={() => cardioWalkingTrackerSheet(() => loadDayData(date))}
+                  onClick={() => gpsCardioTrackerSheet(() => { loadDayData(date); loadAdaptiveAndMeta(); setChildRefreshKey(k => k + 1); })}
                   style={{ background: '#F5F5F5', color: '#09090B', borderRadius: 9999, padding: '6px 12px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                 >
-                  <Icon name="play" size={11} /> {t('Start Walk')}
+                  <Icon name="navigation" size={11} /> {t('Start GPS Cardio')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => gpsCardioTrackerSheet(() => loadDayData(date))}
-                  style={{ background: '#242429', color: '#F5F5F5', border: '1px solid #303036', borderRadius: 9999, padding: '6px 12px', fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                >
-                  <Icon name="navigation" size={11} /> {t('Outdoor Session')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => cardioSheet(null, date, () => loadDayData(date))}
+                  onClick={() => cardioSheet(null, date, () => { loadDayData(date); loadAdaptiveAndMeta(); })}
                   style={{ background: '#242429', color: '#F5F5F5', border: '1px solid #303036', borderRadius: 9999, padding: '6px 12px', fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                 >
                   <Icon name="plus" size={11} /> {t('Manual Log')}
@@ -1677,12 +1735,13 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
             {allCardioForDay.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '24px 16px', color: '#9CA3AF', background: '#242429', border: '1px solid #303036', borderRadius: 12 }}>
                 <div style={{ fontWeight: 700, color: '#F5F5F5' }}>{t('No cardio sessions recorded today')}</div>
-                <div style={{ fontSize: 12, marginTop: 4 }}>{t('Start a live walking/outdoor session or add a manual session.')}</div>
+                <div style={{ fontSize: 12, marginTop: 4 }}>{t('Start an outdoor GPS session or add a manual session.')}</div>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {allCardioForDay.map(c => {
                   const timeStr = c.created_at ? new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+                  const hasCoords = Array.isArray(c.coordinates) && c.coordinates.length > 0
                   return (
                     <div key={c.id} style={{ background: '#242429', border: '1px solid #303036', borderRadius: 12, padding: '12px 14px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
@@ -1696,6 +1755,14 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
                           {timeStr && <span style={{ fontSize: 11, color: '#9CA3AF' }}>{date} · {timeStr}</span>}
                         </div>
                         <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => cardioRouteDetailSheet(c)}
+                            aria-label={t('View route details')}
+                            style={{ height: 28, padding: '0 9px', borderRadius: 6, background: '#1C1C20', border: '1px solid #303036', color: '#F5F5F5', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <Icon name="navigation" size={11} /> {t('Details')}
+                          </button>
                           <button type="button" onClick={() => cardioSheet(c, date, () => loadDayData(date))} aria-label={t('Edit cardio')} style={{ width: 28, height: 28, borderRadius: 6, background: '#1C1C20', border: '1px solid #303036', color: '#F5F5F5', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                             <Icon name="pencil" size={12} />
                           </button>
@@ -1704,6 +1771,12 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
                           </button>
                         </div>
                       </div>
+
+                      {hasCoords && (
+                        <div style={{ marginBottom: 10, cursor: 'pointer' }} onClick={() => cardioRouteDetailSheet(c)}>
+                          <CardioRouteSvg coordinates={c.coordinates} height={96} showGrid={false} />
+                        </div>
+                      )}
 
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(75px, 1fr))', gap: 8, fontSize: 12 }}>
                         <div>
@@ -1734,6 +1807,41 @@ export default function Nutrition({ initialTab = 'meals' } = {}) {
               </div>
             )}
           </div>
+
+          {/* Cardio Log History */}
+          {allCardioHistory.length > 0 && (
+            <div className="card" style={{ background: '#1C1C20', border: '1px solid #303036', borderRadius: 16, padding: '16px 18px' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#A1A1AA', textTransform: 'uppercase', marginBottom: 10 }}>
+                {t('Cardio Log History')}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {allCardioHistory.map(h => (
+                  <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, background: '#242429', border: '1px solid #303036', borderRadius: 10, padding: '10px 12px' }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <strong style={{ fontSize: 13, color: '#FFFFFF', textTransform: 'capitalize' }}>
+                          {h.activity_type || 'Cardio'}
+                        </strong>
+                        <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 5, background: '#111114', border: '1px solid #303036', color: '#A1A1AA' }}>
+                          {formatCardioSource(h)}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: '#A1A1AA', marginTop: 2 }}>
+                        {h.date} · {h.duration_min} min · {h.distance_km != null ? `${h.distance_km} km` : 'Distance N/A'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => cardioRouteDetailSheet(h)}
+                      style={{ background: '#1C1C20', border: '1px solid #303036', color: '#F5F5F5', padding: '5px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}
+                    >
+                      {Array.isArray(h.coordinates) && h.coordinates.length > 0 ? t('View Route') : t('View')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* SLIDE 3: STRENGTH WORKOUT LOG */}

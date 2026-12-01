@@ -6,7 +6,7 @@ import Icon from './Icon.jsx'
 import { Button } from './ui.jsx'
 import { todayISO, uid } from '../lib/format.js'
 import { CARDIO_ACTIVITIES, calculateCardioMetrics } from '../lib/customPlanner.js'
-import { gpsCardioTrackerSheet, cardioWalkingTrackerSheet } from '../sheets.jsx'
+import { gpsCardioTrackerSheet } from '../sheets.jsx'
 import { api } from '../lib/api.js'
 
 export default function CardioModal({ initialEntry = null, defaultDate = null, onClose, onSaved }) {
@@ -135,14 +135,14 @@ export default function CardioModal({ initialEntry = null, defaultDate = null, o
         )}
       </div>
 
-            {/* Dedicated Cardio Walking & GPS Trackers */}
+      {/* Dedicated GPS Outdoor Cardio Tracker */}
       {!initialEntry && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
           <button
             type="button"
             onClick={() => {
               if (onClose) onClose()
-              cardioWalkingTrackerSheet(onSaved)
+              gpsCardioTrackerSheet(onSaved)
             }}
             style={{
               width: '100%',
@@ -161,33 +161,7 @@ export default function CardioModal({ initialEntry = null, defaultDate = null, o
               boxShadow: 'var(--card-shadow)'
             }}
           >
-            <Icon name="figureRun" size={15} />
-            <span>{t('Cardio Walking – Auto Step Tracking')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (onClose) onClose()
-              gpsCardioTrackerSheet(onSaved)
-            }}
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: '9px 14px',
-              borderRadius: 10,
-              background: 'var(--surface-2, #18181C)',
-              border: '1px solid var(--borders, #303036)',
-              color: 'var(--label-2, #A1A1AA)',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            <Icon name="navigation" size={14} />
+            <Icon name="navigation" size={15} />
             <span>{t('Track Live Outdoor Route with GPS')}</span>
           </button>
         </div>

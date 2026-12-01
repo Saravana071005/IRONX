@@ -55,7 +55,7 @@ describe('IRONX — Health Logs Complete Redesign & Upgrade Test Suite', () => {
     expect(html).toContain('health-swipe-slide')
     expect(html).toContain('Meals &amp; Water')
     expect(html).toContain('Body Weight')
-    expect(html).toContain('Steps &amp; Cardio')
+    expect(html).toContain('GPS Cardio')
     expect(html).toContain('Strength Log')
     expect(html).toContain('Expert Report')
     expect(html).toContain('Refresh Health Logs')
@@ -116,10 +116,10 @@ describe('IRONX — Health Logs Complete Redesign & Upgrade Test Suite', () => {
       ],
       water: [{ id: 'w1', amount_ml: 1500 }],
       waterGoalLitres: 3.0,
-      stepsData: { steps: 7420, distance_km: 5.4, active_energy_kcal: 290, source: 'apple_health' },
+      stepsData: { steps: 7420, distance_km: 5.4, active_energy_kcal: 290, source: 'manual_import' },
       stepsHistory: [{ date: today, steps: 7420 }],
       cardio: [
-        { activity_type: 'Walking', duration_min: 25, distance_km: 1.9, avg_speed_kmh: 4.5, calories_burned: 110, source: 'apple_health' }
+        { activity_type: 'Walking', duration_min: 25, distance_km: 1.9, avg_speed_kmh: 4.5, calories_burned: 110, source: 'gps' }
       ],
       strength: [
         { exercise_name: 'Overhead Press', muscle_group: 'Shoulders', sets: 4, reps: '32', weight_kg: 55, duration_min: 45, status: 'Completed' }
