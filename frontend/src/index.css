@@ -3079,3 +3079,27 @@ body:has(textarea:focus) #tabbar {
     border-bottom: 1px solid #D6D6D9;
   }
 }
+
+/* Health Logs Horizontal Swipe Navigation (iOS Safari Momentum Snap) */
+.health-swipe-track {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+.health-swipe-track::-webkit-scrollbar {
+  display: none;
+}
+.health-swipe-slide {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  box-sizing: border-box;
+}
+.ironx-spin {
+  animation: spin 0.8s linear infinite;
+}

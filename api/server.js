@@ -2055,7 +2055,7 @@ const routes = {
       ok: true,
       platform: 'ios',
       available: true,
-      permissions: ['stepCount', 'distanceWalkingRunning', 'activeEnergyBurned'],
+      permissions: ['stepCount', 'distanceWalkingRunning', 'activeEnergyBurned', 'workouts'],
       today: todayLog || null,
       lastSyncedAt: todayLog?.synced_at || null
     });

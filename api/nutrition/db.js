@@ -744,6 +744,18 @@ export function getWaterLogs(userId, date) {
   `).all(userId, date);
 }
 
+export function getWaterHistory(userId, limit = 14) {
+  const d = getDb();
+  return d.prepare(`
+    SELECT date, SUM(amount_ml) as total_ml, COUNT(*) as entry_count
+    FROM water_logs
+    WHERE user_id = ?
+    GROUP BY date
+    ORDER BY date DESC
+    LIMIT ?
+  `).all(userId, Math.min(90, Math.max(1, Number(limit) || 14)));
+}
+
 export function addWaterLog(entry) {
   const d = getDb();
   const id = entry.id || ('water_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));

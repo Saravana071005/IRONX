@@ -28,6 +28,11 @@ export const APPLE_HEALTH_PERMISSIONS = [
     id: 'activeEnergyBurned',
     name: 'Active Energy Burned',
     purpose: 'Accurately measures calories burned during your walking sessions.'
+  },
+  {
+    id: 'workouts',
+    name: 'Workouts',
+    purpose: 'Imports authorized Walking, Running, Jogging, and Cycling workouts.'
   }
 ]
 
@@ -324,6 +329,39 @@ export async function syncDailyStepsToBackend(summary) {
       synced_at: summary.last_synced_at || new Date().toISOString()
     })
   })
+}
+
+/**
+ * Fetches historical daily step records scoped to the authenticated user.
+ */
+export async function fetchDailyStepsHistory(limit = 14) {
+  try {
+    const res = await api(`/api/healthkit/daily-steps/history?limit=${limit}`)
+    if (res?.ok && Array.isArray(res.history)) {
+      return { ok: true, history: res.history }
+    }
+  } catch (e) {}
+  return { ok: false, history: [] }
+}
+
+/**
+ * Saves manually imported / verified daily step count (explicitly marked manual_import).
+ */
+export async function saveManualDailySteps({ date = todayISO(), steps, distance_km = null, active_energy_kcal = null, source = 'manual_import' }) {
+  const cleanSteps = Math.max(0, Math.round(Number(steps) || 0))
+  const nowIso = new Date().toISOString()
+  const res = await api('/api/healthkit/daily-steps', {
+    method: 'POST',
+    body: JSON.stringify({
+      date,
+      steps: cleanSteps,
+      distance_km: distance_km != null && distance_km !== '' ? Number(distance_km) : null,
+      active_energy_kcal: active_energy_kcal != null && active_energy_kcal !== '' ? Number(active_energy_kcal) : null,
+      source,
+      synced_at: nowIso
+    })
+  })
+  return res
 }
 
 /* =========================================================================

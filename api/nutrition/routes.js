@@ -41,6 +41,7 @@ import {
   updateMealLog,
   deleteMealLog,
   getWaterLogs,
+  getWaterHistory,
   addWaterLog,
   deleteWaterLog,
   getCardioLogs,
@@ -597,6 +598,15 @@ export function nutritionRoutes({ json, readBody, readSession }) {
       json(res, 200, { ok });
     },
 
+    'GET /api/nutrition/water/history': async (req, res) => {
+      const user = requireUser(req, res);
+      if (!user) return;
+      const url = new URL(req.url, 'http://x');
+      const limit = Math.min(90, Math.max(1, +(url.searchParams.get('limit') || 14)));
+      const history = getWaterHistory(user.id, limit);
+      json(res, 200, { ok: true, history });
+    },
+
     /* ---------- Cardio Activity CRUD ---------- */
     'POST /api/nutrition/cardio/save': async (req, res) => {
       const user = requireUser(req, res);
@@ -618,6 +628,12 @@ export function nutritionRoutes({ json, readBody, readSession }) {
         steps: body.steps != null && body.steps !== '' ? Number(body.steps) : null,
         calories_burned: body.calories_burned != null && body.calories_burned !== '' ? Number(body.calories_burned) : null,
         notes: body.notes ? String(body.notes).trim() : null,
+        start_time: body.start_time || body.startTime || null,
+        end_time: body.end_time || body.endTime || null,
+        distance_method: body.distance_method || body.distanceMethod || (body.distance_km != null && body.distance_km !== '' ? 'manual' : null),
+        calorie_method: body.calorie_method || body.calorieMethod || (body.calories_burned != null && body.calories_burned !== '' ? 'manual' : null),
+        source: body.source || 'manual',
+        sync_status: body.sync_status || body.syncStatus || 'synced',
         created_at: body.created_at || new Date().toISOString()
       };
 

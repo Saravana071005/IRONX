@@ -27,7 +27,7 @@ export default function CardioTracker({ onClose, onSaved }) {
   const [elapsedSec, setElapsedSec] = useState(0)
   const [coordinates, setCoordinates] = useState([])
   const [distanceKm, setDistanceKm] = useState(0)
-  const [currentSpeedKmh, setCurrentSpeedKmh] = useState(0)
+  const [currentSpeedKmh, setCurrentSpeedKmh] = useState(null)
   const [maxSpeedKmh, setMaxSpeedKmh] = useState(0)
   const [gpsAccuracy, setGpsAccuracy] = useState(null)
   const [gpsError, setGpsError] = useState(null)
@@ -141,13 +141,19 @@ export default function CardioTracker({ onClose, onSaved }) {
           const newDist = Math.round((distanceKm + addedDist) * 100) / 100
           setDistanceKm(newDist)
 
-          // Speed in km/h
-          const curSpeed = speed != null && speed >= 0 ? Math.round(speed * 3.6 * 10) / 10 : (addedDist > 0 ? 5.0 : 0)
+          // Speed in km/h — never fabricate a placeholder speed when GPS velocity & delta are unavailable
+          let curSpeed = null
+          if (speed != null && speed >= 0) {
+            curSpeed = Math.round(speed * 3.6 * 10) / 10
+          } else if (lastPoint && addedDist > 0 && newPoint.timestamp > lastPoint.timestamp) {
+            const deltaHrs = (newPoint.timestamp - lastPoint.timestamp) / 3600000
+            if (deltaHrs > 0) curSpeed = Math.round((addedDist / deltaHrs) * 10) / 10
+          }
           setCurrentSpeedKmh(curSpeed)
-          setMaxSpeedKmh(prev => Math.max(prev, curSpeed))
+          if (curSpeed != null) setMaxSpeedKmh(prev => Math.max(prev, curSpeed))
 
           const nextCoords = [...prevCoords, newPoint]
-          persistSession('running', nextCoords, newDist, Math.max(maxSpeedKmh, curSpeed))
+          persistSession('running', nextCoords, newDist, curSpeed != null ? Math.max(maxSpeedKmh, curSpeed) : maxSpeedKmh)
           return nextCoords
         })
       }
@@ -206,8 +212,9 @@ export default function CardioTracker({ onClose, onSaved }) {
 
     const durMin = Math.max(1, Math.round(elapsedSec / 60))
     const durHours = elapsedSec / 3600
+    const hasReliableDistance = coordinates.length >= 2 && distanceKm > 0
     const caloriesBurned = calculateMETCalories(activity, durHours, userWeight)
-    const stepsCount = calculateEstimatedSteps(distanceKm, userHeight, activity)
+    const stepsCount = hasReliableDistance ? calculateEstimatedSteps(distanceKm, userHeight, activity) : null
 
     const entry = {
       id: 'cardio_' + uid(),
@@ -217,12 +224,15 @@ export default function CardioTracker({ onClose, onSaved }) {
       activity_type: activity,
       duration_min: durMin,
       totalDurationMinutes: durMin,
-      distance_km: distanceKm,
-      distanceKm,
+      distance_km: hasReliableDistance ? distanceKm : null,
+      distanceKm: hasReliableDistance ? distanceKm : null,
       steps: stepsCount,
       calories_burned: caloriesBurned,
-      max_speed_kmh: maxSpeedKmh,
-      avg_speed_kmh: durHours > 0 ? Math.round((distanceKm / durHours) * 10) / 10 : 0,
+      max_speed_kmh: maxSpeedKmh || null,
+      avg_speed_kmh: hasReliableDistance && durHours > 0 ? Math.round((distanceKm / durHours) * 10) / 10 : null,
+      source: hasReliableDistance ? 'gps' : 'timer_only',
+      distance_method: hasReliableDistance ? 'gps' : 'unavailable',
+      calorie_method: 'met_formula',
       coordinates,
       createdAt: new Date().toISOString()
     }
@@ -242,7 +252,12 @@ export default function CardioTracker({ onClose, onSaved }) {
           distance_km: entry.distance_km,
           calories_burned: entry.calories_burned,
           steps: entry.steps,
-          notes: `${activity} GPS session: ${distanceKm} km in ${durMin} min`,
+          source: entry.source,
+          distance_method: entry.distance_method,
+          calorie_method: entry.calorie_method,
+          notes: hasReliableDistance
+            ? `${activity} GPS session: ${distanceKm} km in ${durMin} min`
+            : `${activity} timed session: ${durMin} min (GPS unavailable)`,
           created_at: entry.createdAt
         })
       })
@@ -250,7 +265,9 @@ export default function CardioTracker({ onClose, onSaved }) {
       // Backend sync error handled gracefully
     }
 
-    toast(t('Cardio session saved! ({0} km, {1} kcal)', distanceKm, caloriesBurned))
+    toast(hasReliableDistance
+      ? t('Cardio session saved! ({0} km, {1} kcal est.)', distanceKm, caloriesBurned)
+      : t('Cardio session saved! ({0} min, {1} kcal est.)', durMin, caloriesBurned))
     if (onSaved) onSaved(entry)
   }
 
@@ -259,17 +276,18 @@ export default function CardioTracker({ onClose, onSaved }) {
     setElapsedSec(0)
     setCoordinates([])
     setDistanceKm(0)
-    setCurrentSpeedKmh(0)
+    setCurrentSpeedKmh(null)
     setMaxSpeedKmh(0)
     persistSession('idle', [], 0, 0)
     if (onClose) onClose()
   }
 
-  // Derived real-time calculations
-  const paceDisplay = formatPace(distanceKm, elapsedSec)
-  const stepsDisplay = calculateEstimatedSteps(distanceKm, userHeight, activity)
+  // Derived real-time calculations (never estimate speed or distance if GPS data is missing)
+  const hasGpsDist = coordinates.length >= 2 && distanceKm > 0
+  const paceDisplay = hasGpsDist ? formatPace(distanceKm, elapsedSec) : '—'
+  const stepsDisplay = hasGpsDist ? calculateEstimatedSteps(distanceKm, userHeight, activity) : 0
   const caloriesDisplay = calculateMETCalories(activity, elapsedSec / 3600, userWeight)
-  const avgSpeedKmh = elapsedSec > 0 ? Math.round((distanceKm / (elapsedSec / 3600)) * 10) / 10 : 0
+  const avgSpeedKmh = (hasGpsDist && elapsedSec > 0) ? Math.round((distanceKm / (elapsedSec / 3600)) * 10) / 10 : null
 
   // Format digital timer string: HH:MM:SS or MM:SS
   const formatTimer = (sec) => {
@@ -451,7 +469,7 @@ export default function CardioTracker({ onClose, onSaved }) {
                 cx={mapSvgData.startPoint.split(',')[0]}
                 cy={mapSvgData.startPoint.split(',')[1]}
                 r="5"
-                fill="#10B981"
+                fill="#A1A1AA"
                 stroke="#FFFFFF"
                 strokeWidth="1.5"
               />
@@ -462,8 +480,8 @@ export default function CardioTracker({ onClose, onSaved }) {
                 cx={mapSvgData.endPoint.split(',')[0]}
                 cy={mapSvgData.endPoint.split(',')[1]}
                 r="6"
-                fill="#3B82F6"
-                stroke="#FFFFFF"
+                fill="#FFFFFF"
+                stroke="#09090B"
                 strokeWidth="2"
               />
             )}
@@ -489,13 +507,15 @@ export default function CardioTracker({ onClose, onSaved }) {
 
         <div style={{ background: 'var(--surface-2, #18181C)', padding: '10px 4px', borderRadius: 10, border: '1px solid var(--borders, #303036)' }}>
           <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{t('Speed')}</div>
-          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--label)', marginTop: 4 }}>{currentSpeedKmh} <span style={{ fontSize: 9 }}>km/h</span></div>
+          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--label)', marginTop: 4 }}>
+            {currentSpeedKmh != null ? <>{currentSpeedKmh} <span style={{ fontSize: 9 }}>km/h</span></> : '—'}
+          </div>
         </div>
 
         <div style={{ background: 'var(--surface-2, #18181C)', padding: '10px 4px', borderRadius: 10, border: '1px solid var(--borders, #303036)' }}>
-          <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{activity === 'Cycling' ? t('Avg Speed') : t('Steps')}</div>
+          <div style={{ fontSize: 10, color: 'var(--label-2)', textTransform: 'uppercase', fontWeight: 700 }}>{activity === 'Cycling' ? t('Avg Speed') : t('Steps (Est)')}</div>
           <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--label)', marginTop: 4 }}>
-            {activity === 'Cycling' ? `${avgSpeedKmh} km/h` : stepsDisplay.toLocaleString()}
+            {activity === 'Cycling' ? (avgSpeedKmh != null ? `${avgSpeedKmh} km/h` : '—') : (stepsDisplay > 0 ? stepsDisplay.toLocaleString() : '—')}
           </div>
         </div>
 
