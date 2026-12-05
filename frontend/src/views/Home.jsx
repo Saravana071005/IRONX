@@ -23,6 +23,7 @@ import {
 } from '../lib/customPlanner.js'
 import { unlockAudio } from '../lib/sound.js'
 import HomeMealTracker from '../components/HomeMealTracker.jsx'
+import HomeMuscleDashboard from '../components/HomeMuscleDashboard.jsx'
 
 /**
  * WidgetBoundary isolates failures in individual dashboard sections
@@ -653,7 +654,7 @@ export default function Home() {
       {/* 1. Today's Schedule / Session (Full-width Hero Card) */}
       <WidgetBoundary title={t('Today in Progress')}>
         <div
-          className="card"
+          className="card home-hero-workout-card"
           style={{
             position: 'relative',
             overflow: 'hidden',
@@ -686,24 +687,6 @@ export default function Home() {
               pointerEvents: 'none'
             }}
           />
-          {/* Decorative geometric accent arcs */}
-          <svg
-            style={{
-              position: 'absolute',
-              right: 20,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              width: 220,
-              height: 220,
-              opacity: 0.18,
-              pointerEvents: 'none'
-            }}
-            viewBox="0 0 200 200"
-          >
-            <circle cx="100" cy="100" r="85" fill="none" stroke="var(--theme-accent, #F5F5F5)" strokeWidth="1" strokeDasharray="6 6" />
-            <circle cx="100" cy="100" r="65" fill="none" stroke="var(--theme-accent, #F5F5F5)" strokeWidth="1.5" />
-            <circle cx="100" cy="100" r="45" fill="none" stroke="var(--theme-accent-highlight, var(--label, #F5F5F5))" strokeWidth="1" strokeDasharray="4 4" />
-          </svg>
 
           <div style={{ position: 'relative', zIndex: 1 }}>
             {/* Today's Date & Training Status Badge */}
@@ -975,6 +958,10 @@ export default function Home() {
                 <Icon name="arrowRight" size={15} />
               </button>
             )}
+          </div>
+
+          <div style={{ position: 'relative', zIndex: 1, marginTop: 20 }}>
+            <HomeMuscleDashboard S={S} />
           </div>
         </div>
       </WidgetBoundary>

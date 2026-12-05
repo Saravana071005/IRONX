@@ -16,7 +16,7 @@ import {
   evaluateSwipeNavigation
 } from './lib/mainTabs.js'
 import Icon from './components/Icon.jsx'
-import IronXLogo from './components/IronXLogo.jsx'
+import AppHeader from './components/AppHeader.jsx'
 import TabBar from './components/TabBar.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
@@ -351,33 +351,10 @@ function Shell() {
         />
         <main className="layout-main">
           {authed && (
-            <header className="mobile-header-bar" role="banner">
-              <div className="mobile-header-left" style={{ width: 38, minWidth: 38, display: 'flex', alignItems: 'center' }} />
-              <div className="mobile-header-brand" onClick={() => navigate('/home')} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flex: 1, background: 'transparent', border: 'none', boxShadow: 'none' }}>
-                <IronXLogo size={28} />
-                <span className="sidebar-brand-title" style={{ fontSize: '18px', fontWeight: 800, letterSpacing: '0.04em', color: 'var(--label)' }}>IRONX</span>
-              </div>
-              <div className="mobile-header-actions" style={{ minWidth: 38, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-                {S.active ? (
-                  <button
-                    className="mobile-header-active-pill"
-                    onClick={() => navigate('/workout')}
-                    title={t('Resume active workout')}
-                  >
-                    <span className="mobile-active-pulse" />
-                    <span>{t('Active')}</span>
-                  </button>
-                ) : (
-                  <button
-                    className="mobile-header-btn"
-                    onClick={() => navigate('/settings')}
-                    aria-label={t('Settings')}
-                  >
-                    <Icon name="gear" />
-                  </button>
-                )}
-              </div>
-            </header>
+            <AppHeader
+              onBrandClick={() => navigate('/home')}
+              onProfileClick={() => navigate('/settings')}
+            />
           )}
 
           {/* keyed on the route: a view that throws is contained, and switching tabs

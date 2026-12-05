@@ -234,4 +234,33 @@ describe('Home View Rendering & Defensive Edge Cases', () => {
     expect(html).toContain('Leg Destroyer')
     expect(html).toContain('Start Workout')
   })
+
+  it('replaces dotted circles with the 3D muscle dashboard and Muscle Training Balance without false growth claims', () => {
+    const html = renderToString(
+      <MemoryRouter>
+        <Home />
+      </MemoryRouter>
+    )
+
+    // Dotted circle arcs removed
+    expect(html).not.toContain('stroke-dasharray="6 6"')
+    expect(html).not.toContain('strokeDasharray="6 6"')
+
+    // 3D Muscle Dashboard & 6 Muscle Training Balance groups present
+    expect(html).toContain('ironx-3d-muscle-dashboard')
+    expect(html).toContain('Front View')
+    expect(html).toContain('Back View')
+    expect(html).toContain('Muscle Training Balance')
+    expect(html).toContain('Chest')
+    expect(html).toContain('Back')
+    expect(html).toContain('Shoulders')
+    expect(html).toContain('Arms')
+    expect(html).toContain('Core')
+    expect(html).toContain('Legs')
+
+    // Honest workout-activity framing — explicitly states it is not a body scan
+    expect(html).toContain('not a physical body scan')
+    expect(html.toLowerCase()).not.toContain('muscles grew')
+    expect(html.toLowerCase()).not.toContain('fat reduced immediately')
+  })
 })
