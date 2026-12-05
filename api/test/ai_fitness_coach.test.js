@@ -141,14 +141,43 @@ test('1. All AI Coach endpoints enforce authentication (401 without signed sessi
   }
 });
 
-test('2. Configurable Claude model, safe config metadata, and honest API error classification', () => {
-  const prevModel = process.env.CLAUDE_MODEL;
-  process.env.CLAUDE_MODEL = 'claude-opus-4-6';
-  const cfg = getClaudeConfig();
-  assert.equal(cfg.model, 'claude-opus-4-6');
-  assert.equal('apiKey' in cfg, false, 'API key must never exist in public config object');
-  if (prevModel === undefined) delete process.env.CLAUDE_MODEL;
-  else process.env.CLAUDE_MODEL = prevModel;
+test('2. Configurable ANTHROPIC_MODEL, safe health/config endpoints without secret leak, and error classification', async () => {
+  const prevModel = process.env.ANTHROPIC_MODEL;
+  const prevClaudeModel = process.env.CLAUDE_MODEL;
+  const prevKey = process.env.ANTHROPIC_API_KEY;
+
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-test-secret-do-not-leak-12345';
+  process.env.ANTHROPIC_MODEL = 'claude-sonnet-4-6';
+  process.env.CLAUDE_MODEL = 'claude-3-haiku-20240307';
+
+  try {
+    const cfg = getClaudeConfig();
+    assert.equal(cfg.model, 'claude-sonnet-4-6', 'ANTHROPIC_MODEL takes precedence over CLAUDE_MODEL');
+    assert.equal(cfg.configured, true);
+    assert.equal(cfg.hasModelOverride, true);
+    assert.equal('apiKey' in cfg, false, 'API key must never exist in public config object');
+
+    // Health endpoints confirm configuration without exposing secrets
+    const healthCoach = createMockReqRes('GET', '/api/ai-coach/health');
+    await handleRequest(healthCoach.req, healthCoach.res);
+    assert.equal(healthCoach.res.statusCode, 200);
+    assert.equal(healthCoach.res.json.configured, true);
+    assert.equal(healthCoach.res.json.modelConfigured, true);
+    assert.equal(healthCoach.res.json.model, 'claude-sonnet-4-6');
+    assert.equal(healthCoach.res.json.status, 'ready');
+    assert.equal(healthCoach.res.body.includes('sk-ant-'), false, 'secret key must never leak in /api/ai-coach/health');
+
+    const rootHealth = createMockReqRes('GET', '/api/health');
+    await handleRequest(rootHealth.req, rootHealth.res);
+    assert.equal(rootHealth.res.statusCode, 200);
+    assert.equal(rootHealth.res.json.claude.configured, true);
+    assert.equal(rootHealth.res.json.claude.model, 'claude-sonnet-4-6');
+    assert.equal(rootHealth.res.body.includes('sk-ant-'), false, 'secret key must never leak in /api/health');
+  } finally {
+    if (prevModel === undefined) delete process.env.ANTHROPIC_MODEL; else process.env.ANTHROPIC_MODEL = prevModel;
+    if (prevClaudeModel === undefined) delete process.env.CLAUDE_MODEL; else process.env.CLAUDE_MODEL = prevClaudeModel;
+    if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = prevKey;
+  }
 
   const missingErr = classifyClaudeError({ code: 'claude_not_configured' });
   assert.equal(missingErr.httpStatus, 503);
@@ -160,6 +189,10 @@ test('2. Configurable Claude model, safe config metadata, and honest API error c
   const billingErr = classifyClaudeError({ status: 402, message: 'insufficient credit balance' });
   assert.equal(billingErr.httpStatus, 503);
   assert.equal(billingErr.code, 'claude_billing_error');
+
+  const modelErr = classifyClaudeError({ status: 404, message: 'model: bad-model not_found_error' });
+  assert.equal(modelErr.httpStatus, 502);
+  assert.equal(modelErr.code, 'claude_model_error');
 
   const rateErr = classifyClaudeError({ status: 429, message: 'rate limit' });
   assert.equal(rateErr.httpStatus, 429);
@@ -452,4 +485,71 @@ test('5. Consent check on server when ANTHROPIC_API_KEY is absent never pretends
   } finally {
     if (prevKey !== undefined) process.env.ANTHROPIC_API_KEY = prevKey;
   }
+});
+
+test('6. Direct MongoDB Atlas query builder retrieves all 7 categories scoped strictly by userId even with empty SQLite', async () => {
+  const freshUser = createTestUser('mongo_direct');
+  const freshNoLocalProfileUser = { id: freshUser.id };
+  const today = new Date().toISOString().slice(0, 10);
+
+  const storeByCollection = {
+    users: [{ id: freshUser.id, name: 'Maya Mongo', passwordHash: 'SHOULD_NOT_APPEAR', profile: { sex: 'female', heightCm: 165, fitnessGoal: 'fat_loss', experienceLevel: 'beginner' } }],
+    states: [{ userId: freshUser.id, state: { weeklySchedule: { [new Date(today + 'T12:00:00Z').getUTCDay()]: 'tpl_m1' } } }],
+    workout_templates: [{ userId: freshUser.id, templates: [{ id: 'tpl_m1', name: 'Full Body Light', exercises: [{ name: 'Bodyweight Squats', sets: 2, reps: 10 }] }] }],
+    workout_sessions: [{ userId: freshUser.id, id: 'ws1', d: today, name: 'Full Body Light', dur: 1800000, entries: [{ name: 'Bodyweight Squats', sets: [{ done: true, r: 10, w: 0 }] }] }],
+    cardio_logs: [{ userId: freshUser.id, id: 'c1', date: today, activity_type: 'Walking', duration_min: 20, distance_km: 1.6 }],
+    weight_logs: [{ user_id: freshUser.id, id: 'wl1', date: today, weight_kg: 64.2 }, { user_id: 'OTHER_USER', id: 'wl_other', date: today, weight_kg: 137.4 }],
+    user_targets: [{ user_id: freshUser.id, calorie_target: 1750, protein_target_g: 120 }],
+    daily_health_settings: [{ user_id: freshUser.id, calorie_target: 1750, water_goal_litres: 2.5 }],
+    meal_logs: [{ user_id: freshUser.id, id: 'ml1', date: today, meal_type: 'lunch', food_name: 'Dal & Rice', energy_kcal: 480, protein_g: 22 }],
+    water_logs: [{ user_id: freshUser.id, id: 'wt1', date: today, amount_ml: 900 }],
+    fat_loss_programs: [{ userId: freshUser.id, dailyCheckins: { [today]: { recoveryStatus: 'feeling_good', soreness: 'mild', sleepHours: 7.5 } } }],
+    ai_workout_sessions: []
+  };
+
+  const makeMockCursor = (docs) => ({
+    sort() { return this; },
+    limit(n) { docs = docs.slice(0, n); return this; },
+    toArray: async () => docs
+  });
+
+  const mockMongo = {
+    collection(name) {
+      const docs = storeByCollection[name] || [];
+      const matchesFilter = (doc, filter) => {
+        if (!filter || typeof filter !== 'object') return true;
+        if (filter.$or) return filter.$or.some(sub => matchesFilter(doc, sub));
+        for (const [k, v] of Object.entries(filter)) {
+          if (doc[k] !== v) return false;
+        }
+        return true;
+      };
+      return {
+        findOne: async (filter, opts) => {
+          const hit = docs.find(d => matchesFilter(d, filter)) || null;
+          if (!hit || !opts?.projection) return hit;
+          const projected = {};
+          for (const [k, flag] of Object.entries(opts.projection)) {
+            if (flag === 1 && k in hit) projected[k] = hit[k];
+          }
+          return projected;
+        },
+        find: (filter) => makeMockCursor(docs.filter(d => matchesFilter(d, filter)))
+      };
+    }
+  };
+
+  const fullConsent = { profileWeight: true, workoutCardio: true, nutrition: true, hydrationRecovery: true, medication: false, onboardingCompleted: true };
+  const ctx = await buildUserCoachContext({ user: freshNoLocalProfileUser, consent: fullConsent, dateStr: today, mongoOverride: mockMongo });
+
+  assert.equal(ctx.profileAndWeight.name, 'Maya');
+  assert.equal(ctx.profileAndWeight.latestWeightKg, 64.2);
+  assert.equal(ctx.workoutAndCardio.recentWorkouts.length, 1);
+  assert.equal(ctx.workoutAndCardio.recentCardio[0].activityType, 'Walking');
+  assert.equal(ctx.nutrition.calorieTarget, 1750);
+  assert.equal(ctx.nutrition.todayTotals.calories, 480);
+  assert.equal(ctx.hydrationAndRecovery.waterTodayMl, 900);
+  assert.equal(ctx.hydrationAndRecovery.latestRecoveryFeedback.sleepHours, 7.5);
+  assert.equal(JSON.stringify(ctx).includes('137.4'), false, 'must isolate OTHER_USER weight records');
+  assert.equal(JSON.stringify(ctx).includes('SHOULD_NOT_APPEAR'), false, 'must never project or include password hashes');
 });

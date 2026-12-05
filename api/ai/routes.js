@@ -4,6 +4,7 @@
  * Every endpoint requires a valid session (`readSession(req)`) and strictly
  * scopes database operations to `user.id`.
  */
+import { getClaudeConfig } from './claudeService.js';
 import {
   handleGetStatus,
   handleUpdateConsent,
@@ -46,6 +47,20 @@ export function aiCoachRoutes({ json, readBody, readSession, getUserById, readSt
   };
 
   return {
+    'GET /api/ai-coach/health': async (req, res) => {
+      const cfg = getClaudeConfig();
+      json(res, 200, {
+        ok: true,
+        service: 'IRONX AI Fitness Coach',
+        provider: cfg.provider,
+        configured: cfg.configured,
+        modelConfigured: cfg.hasModelOverride,
+        model: cfg.model,
+        timeoutMs: cfg.timeoutMs,
+        status: cfg.configured ? 'ready' : 'unconfigured'
+      });
+    },
+
     'GET /api/ai-coach/status': async (req, res) => {
       const user = requireUser(req, res);
       if (!user) return;

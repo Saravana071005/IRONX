@@ -18,7 +18,8 @@ const rateLimitBuckets = new Map();
 
 export function getClaudeConfig() {
   const apiKey = (process.env.ANTHROPIC_API_KEY || '').trim();
-  const model = (process.env.CLAUDE_MODEL || process.env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_MODEL).trim() || DEFAULT_CLAUDE_MODEL;
+  const explicitModel = (process.env.ANTHROPIC_MODEL || process.env.CLAUDE_MODEL || '').trim();
+  const model = explicitModel || DEFAULT_CLAUDE_MODEL;
   const timeoutRaw = Number(process.env.CLAUDE_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw >= 3000 && timeoutRaw <= 60000
     ? Math.round(timeoutRaw)
@@ -26,6 +27,7 @@ export function getClaudeConfig() {
 
   return {
     configured: Boolean(apiKey),
+    hasModelOverride: Boolean(explicitModel),
     model,
     timeoutMs,
     provider: 'anthropic'
@@ -107,6 +109,14 @@ export function classifyClaudeError(err) {
       httpStatus: 429,
       code: 'claude_rate_limited',
       message: 'Claude API rate limit reached right now. Please wait a moment and try again.'
+    };
+  }
+
+  if (status === 404 || err.name === 'NotFoundError' || /model.*not.*found|not_found_error|invalid.*model|unknown model|does not exist/i.test(rawMsg)) {
+    return {
+      httpStatus: 502,
+      code: 'claude_model_error',
+      message: 'Configured Claude model (ANTHROPIC_MODEL) is unavailable or invalid on the server.'
     };
   }
 

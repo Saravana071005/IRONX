@@ -12,6 +12,7 @@ import {
 import webpush from 'web-push';
 import { nutritionRoutes } from './nutrition/routes.js';
 import { aiCoachRoutes } from './ai/routes.js';
+import { getClaudeConfig } from './ai/claudeService.js';
 import {
   clearAllNutritionDataForUser,
   getCanonicalUserNutritionGoals,
@@ -647,12 +648,18 @@ const routes = {
     if (req.url && (req.url.includes('format=simple') || req.url.endsWith('/db'))) {
       return json(res, isDbConnected ? 200 : 503, { database: isDbConnected ? 'connected' : 'unavailable' });
     }
+    const claudeCfg = getClaudeConfig();
     // Process health check (liveness probe) always returns 200 to indicate process is up and listening
     json(res, 200, {
       ok: true,
       status: 'healthy',
       database: isDbConnected ? 'connected' : 'unavailable',
       users: (db.users || []).length,
+      claude: {
+        configured: claudeCfg.configured,
+        modelConfigured: claudeCfg.hasModelOverride,
+        model: claudeCfg.model
+      },
       details: {
         type: process.env.MONGODB_URI ? 'mongodb' : 'sqlite_file',
         connected: isDbConnected,
@@ -2570,7 +2577,7 @@ export async function handleRequest(req, res) {
   }
 
   // Health check probes, root informational endpoint, OAuth routes, and ARD manifest must never be blocked by or fail from background database sync
-  const isHealthCheck = pathname === '/' || pathname === '/api/health' || pathname === '/api/health/db' || pathname.startsWith('/api/auth/google') || pathname.includes('.well-known');
+  const isHealthCheck = pathname === '/' || pathname === '/api/health' || pathname === '/api/health/db' || pathname === '/api/ai-coach/health' || pathname.startsWith('/api/auth/google') || pathname.includes('.well-known');
   if (!isHealthCheck && process.env.MONGODB_URI && (!mongoSyncedOnce || db.users.length === 0)) {
     try {
       const waitMs = db.users.length === 0 ? 5500 : 1500;

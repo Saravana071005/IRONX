@@ -3,6 +3,8 @@
  *
  * Security & Privacy Rules:
  * - Every query uses the authenticated user's ID (user.id).
+ * - Queries MongoDB Atlas collections directly first (surviving ephemeral /tmp restarts on Render),
+ *   with clean SQLite & state-file fallbacks for offline/local runs.
  * - Retrieves only the minimum-necessary fitness/health summary per request.
  * - Never includes passwords, passkeys, OAuth tokens, emails, cookies, or payment details.
  * - Strictly honors per-category consent flags; never includes medications unless consent.medication === true.
@@ -40,15 +42,22 @@ function readLocalStateSafe(uid) {
   return null;
 }
 
-async function readUserStateScoped(userId) {
+async function resolveMongoHandle(mongoOverride = null) {
+  if (mongoOverride) return mongoOverride;
+  if (!process.env.MONGODB_URI) return null;
+  try {
+    return await getMongoDb();
+  } catch {
+    return null;
+  }
+}
+
+async function readUserStateScoped(userId, mongo = null) {
   if (!userId) return null;
-  if (process.env.MONGODB_URI) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        const doc = await mongo.collection('states').findOne({ userId });
-        if (doc?.state) return doc.state;
-      }
+      const doc = await mongo.collection('states').findOne({ userId });
+      if (doc?.state) return doc.state;
     } catch {}
   }
   return readLocalStateSafe(userId);
@@ -76,16 +85,80 @@ function diffDays(isoA, isoB) {
   }
 }
 
-export async function buildUserCoachContext({ user, consent, dateStr = null, userResolver = null }) {
+function computeWeightStatsFromLogs(logs = []) {
+  if (!Array.isArray(logs) || logs.length === 0) return null;
+  const normalized = logs
+    .map(l => ({
+      date: normalizeIso(l?.date || l?.d),
+      weight_kg: Number(l?.weight_kg ?? l?.w)
+    }))
+    .filter(l => l.date && Number.isFinite(l.weight_kg) && l.weight_kg > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (normalized.length === 0) return null;
+
+  const current = normalized[normalized.length - 1].weight_kg;
+  const currentDate = normalized[normalized.length - 1].date;
+  const latestMs = Date.parse(currentDate + 'T12:00:00Z');
+  const sevenAgo = new Date(latestMs - 6 * 86400000).toISOString().slice(0, 10);
+  const fourteenAgo = new Date(latestMs - 13 * 86400000).toISOString().slice(0, 10);
+
+  const last7 = normalized.filter(l => l.date >= sevenAgo && l.date <= currentDate);
+  const prev7 = normalized.filter(l => l.date >= fourteenAgo && l.date < sevenAgo);
+
+  const sevenDayAvg = last7.length
+    ? Math.round((last7.reduce((s, l) => s + l.weight_kg, 0) / last7.length) * 100) / 100
+    : current;
+  const previousWeekAvg = prev7.length
+    ? Math.round((prev7.reduce((s, l) => s + l.weight_kg, 0) / prev7.length) * 100) / 100
+    : null;
+  const weeklyChangeKg = previousWeekAvg != null
+    ? Math.round((sevenDayAvg - previousWeekAvg) * 100) / 100
+    : (normalized.length >= 2 ? Math.round((current - normalized[0].weight_kg) * 100) / 100 : null);
+
+  return {
+    current,
+    currentDate,
+    sevenDayAvg,
+    weeklyChangeKg,
+    history: normalized.slice().reverse().slice(0, 10).map(w => ({ date: w.date, weight_kg: w.weight_kg }))
+  };
+}
+
+export async function buildUserCoachContext({ user, consent, dateStr = null, userResolver = null, mongoOverride = null }) {
   if (!user || !user.id) throw new Error('Authenticated user required');
 
   const today = dateStr || new Date().toISOString().slice(0, 10);
   const userId = user.id;
+  const mongo = await resolveMongoHandle(mongoOverride);
 
-  // Fetch canonical stored user record (without credentials/secrets) & app state strictly scoped to userId
-  const freshUser = (userResolver ? userResolver(userId) : null) || user;
-  const state = (await readUserStateScoped(userId)) || {};
-  const fatLossProg = await loadFatLossScoped(userId);
+  // Resolve user profile strictly scoped to userId (never selecting credentials/tokens/email)
+  let freshUser = (userResolver ? userResolver(userId) : null) || user;
+  if (mongo && (!freshUser?.profile || !freshUser?.name)) {
+    try {
+      const mUser = await mongo.collection('users').findOne(
+        { id: userId },
+        { projection: { _id: 0, id: 1, name: 1, profile: 1 } }
+      );
+      if (mUser) {
+        freshUser = { ...freshUser, name: mUser.name || freshUser.name, profile: mUser.profile || freshUser.profile };
+      }
+    } catch {}
+  }
+
+  const state = (await readUserStateScoped(userId, mongo)) || {};
+  const fatLossProg = await loadFatLossScoped(userId, mongo);
+
+  // Scoped MongoDB targets/settings loaded once if nutrition or profile/hydration authorized
+  let mongoTargets = null;
+  let mongoHealthSettings = null;
+  if (mongo && (consent?.profileWeight || consent?.nutrition || consent?.hydrationRecovery)) {
+    try {
+      mongoTargets = await mongo.collection('user_targets').findOne({ $or: [{ user_id: userId }, { userId }] });
+    } catch {}
+    try {
+      mongoHealthSettings = await mongo.collection('daily_health_settings').findOne({ $or: [{ user_id: userId }, { userId }] });
+    } catch {}
+  }
 
   const missingData = [];
   const context = {
@@ -102,14 +175,27 @@ export async function buildUserCoachContext({ user, consent, dateStr = null, use
     missingData
   };
 
-  // 1. PROFILE & WEIGHT RECORDS (Consent-Gated)
+  // 1. PROFILE & WEIGHT RECORDS (Consent-Gated, MongoDB Atlas direct first)
   if (consent?.profileWeight) {
     const prof = freshUser.profile || {};
     const flOnboard = fatLossProg?.onboarding || {};
     const goals = safeCall(() => getCanonicalUserNutritionGoals(userId), null);
-    const weightStats = safeCall(() => getWeightStats(userId), null);
 
-    // Combine local bodyweight records only if weight_logs is empty
+    let mongoWeightLogs = [];
+    if (mongo) {
+      try {
+        mongoWeightLogs = await mongo.collection('weight_logs')
+          .find({ $or: [{ user_id: userId }, { userId }] })
+          .sort({ date: -1 })
+          .limit(60)
+          .toArray();
+      } catch {}
+    }
+
+    const weightStats = mongoWeightLogs.length > 0
+      ? computeWeightStatsFromLogs(mongoWeightLogs)
+      : safeCall(() => getWeightStats(userId), null);
+
     let latestWeight = weightStats?.current ?? null;
     let latestWeightDate = weightStats?.currentDate ?? null;
     let weeklyAvg = weightStats?.sevenDayAvg ?? null;
@@ -117,28 +203,20 @@ export async function buildUserCoachContext({ user, consent, dateStr = null, use
     let recentWeights = (weightStats?.history || []).slice(0, 10).map(w => ({ date: w.date, weightKg: w.weight_kg }));
 
     if (latestWeight == null && Array.isArray(state.bodyweight) && state.bodyweight.length > 0) {
-      const sortedBw = state.bodyweight
-        .filter(b => b && typeof b.w === 'number' && !isNaN(b.w))
-        .map(b => ({ date: normalizeIso(b.d), weightKg: Number(b.w) }))
-        .filter(b => b.date)
-        .sort((a, b) => a.date.localeCompare(b.date));
-      if (sortedBw.length > 0) {
-        const last = sortedBw[sortedBw.length - 1];
-        latestWeight = last.weightKg;
-        latestWeightDate = last.date;
-        const recent7 = sortedBw.slice(-7);
-        weeklyAvg = Math.round((recent7.reduce((s, x) => s + x.weightKg, 0) / recent7.length) * 100) / 100;
-        if (sortedBw.length >= 2) {
-          weeklyTrendKg = Math.round((last.weightKg - sortedBw[0].weightKg) * 100) / 100;
-        }
-        recentWeights = sortedBw.slice(-10).reverse();
+      const fromState = computeWeightStatsFromLogs(state.bodyweight);
+      if (fromState) {
+        latestWeight = fromState.current;
+        latestWeightDate = fromState.currentDate;
+        weeklyAvg = fromState.sevenDayAvg;
+        weeklyTrendKg = fromState.weeklyChangeKg;
+        recentWeights = fromState.history.map(w => ({ date: w.date, weightKg: w.weight_kg }));
       }
     }
 
-    const age = prof.age ?? (prof.dateOfBirth ? calculateAge(prof.dateOfBirth) : null) ?? flOnboard.age ?? null;
-    const heightCm = prof.heightCm ?? prof.height ?? flOnboard.heightCm ?? goals?.profile?.height_cm ?? null;
-    const sex = prof.sex ?? prof.gender ?? flOnboard.sex ?? goals?.profile?.sex ?? null;
-    const fitnessGoal = prof.fitnessGoal || flOnboard.goal || goals?.goal_type || null;
+    const age = prof.age ?? (prof.dateOfBirth ? calculateAge(prof.dateOfBirth) : null) ?? flOnboard.age ?? mongoTargets?.age ?? null;
+    const heightCm = prof.heightCm ?? prof.height ?? flOnboard.heightCm ?? mongoTargets?.height_cm ?? goals?.profile?.height_cm ?? null;
+    const sex = prof.sex ?? prof.gender ?? flOnboard.sex ?? mongoTargets?.sex ?? goals?.profile?.sex ?? null;
+    const fitnessGoal = prof.fitnessGoal || flOnboard.goal || mongoTargets?.goal_type || goals?.goal_type || null;
     const experienceLevel = prof.experienceLevel || flOnboard.level || null;
     const equipment = prof.availableEquipment || flOnboard.equipment || state.coach?.profile?.equipment || null;
     const confirmedBodyFat = fatLossProg?.bodyFatEstimate || null;
@@ -165,11 +243,11 @@ export async function buildUserCoachContext({ user, consent, dateStr = null, use
 
   // 2. WORKOUT & CARDIO RECORDS (Consent-Gated)
   if (consent?.workoutCardio) {
-    const sessions = await loadWorkoutSessionsScoped(userId, state);
-    const templates = await loadTemplatesScoped(userId, state);
-    const schedule = await loadScheduleScoped(userId, state);
-    const cardioHistory = await loadCardioScoped(userId, state);
-    const aiSessions = await loadAiWorkoutsScoped(userId, state);
+    const sessions = await loadWorkoutSessionsScoped(userId, state, mongo);
+    const templates = await loadTemplatesScoped(userId, state, mongo);
+    const schedule = await loadScheduleScoped(userId, state, mongo);
+    const cardioHistory = await loadCardioScoped(userId, state, mongo);
+    const aiSessions = await loadAiWorkoutsScoped(userId, state, mongo);
 
     const todayDate = new Date(today + 'T12:00:00Z');
     const dow = todayDate.getUTCDay();
@@ -223,7 +301,6 @@ export async function buildUserCoachContext({ user, consent, dateStr = null, use
       return dd !== null && dd >= 0 && dd <= 6;
     });
 
-    // Check missed/rescheduled workouts from 30-day program or weekly schedule
     const recentCheckins = Object.entries(fatLossProg?.dailyCheckins || {})
       .map(([d, c]) => ({ date: d, previousWorkout: c?.previousWorkout || null }))
       .sort((a, b) => b.date.localeCompare(a.date))
@@ -261,16 +338,26 @@ export async function buildUserCoachContext({ user, consent, dateStr = null, use
     };
   }
 
-  // 3. NUTRITION RECORDS (Consent-Gated)
+  // 3. NUTRITION RECORDS (Consent-Gated, MongoDB Atlas direct first)
   if (consent?.nutrition) {
     const goals = safeCall(() => getCanonicalUserNutritionGoals(userId), null);
-    const settings = safeCall(() => getDailyHealthSettings(userId), null);
-    const calorieTarget = Number(goals?.calorie_target ?? settings?.calorie_target ?? state.nutritionTargets?.calorie ?? state.nutritionTargets?.calories) || null;
-    const proteinTargetG = Number(goals?.protein_target ?? state.nutritionTargets?.protein) || null;
-    const carbTargetG = Number(goals?.carb_target ?? state.nutritionTargets?.carb) || null;
-    const fatTargetG = Number(goals?.fat_target ?? state.nutritionTargets?.fat) || null;
+    const settings = mongoHealthSettings || safeCall(() => getDailyHealthSettings(userId), null);
+    const calorieTarget = Number(mongoTargets?.calorie_target ?? goals?.calorie_target ?? settings?.calorie_target ?? state.nutritionTargets?.calorie ?? state.nutritionTargets?.calories) || null;
+    const proteinTargetG = Number(mongoTargets?.protein_target_g ?? goals?.protein_target ?? state.nutritionTargets?.protein) || null;
+    const carbTargetG = Number(mongoTargets?.carb_target_g ?? goals?.carb_target ?? state.nutritionTargets?.carb) || null;
+    const fatTargetG = Number(mongoTargets?.fat_target_g ?? goals?.fat_target ?? state.nutritionTargets?.fat) || null;
 
-    let todayMeals = safeCall(() => getMealLogs(userId, today), []);
+    let todayMeals = [];
+    if (mongo) {
+      try {
+        todayMeals = await mongo.collection('meal_logs')
+          .find({ $or: [{ user_id: userId }, { userId }], date: today })
+          .toArray();
+      } catch {}
+    }
+    if (!todayMeals || todayMeals.length === 0) {
+      todayMeals = safeCall(() => getMealLogs(userId, today), []);
+    }
     if ((!todayMeals || todayMeals.length === 0) && Array.isArray(state.meals)) {
       todayMeals = state.meals.filter(m => m && normalizeIso(m.d || m.date) === today);
     }
@@ -317,13 +404,24 @@ export async function buildUserCoachContext({ user, consent, dateStr = null, use
     };
   }
 
-  // 4. HYDRATION & RECOVERY RECORDS (Consent-Gated)
+  // 4. HYDRATION & RECOVERY RECORDS (Consent-Gated, MongoDB Atlas direct first)
   if (consent?.hydrationRecovery) {
-    const settings = safeCall(() => getDailyHealthSettings(userId), null);
+    const settings = mongoHealthSettings || safeCall(() => getDailyHealthSettings(userId), null);
     const waterGoalLitres = Number(settings?.water_goal_litres ?? state.nutritionTargets?.waterGoal) || 2.5;
     const waterGoalMl = Math.round(waterGoalLitres * 1000);
 
-    const todayWater = safeCall(() => getWaterLogs(userId, today), []);
+    let todayWater = [];
+    if (mongo) {
+      try {
+        todayWater = await mongo.collection('water_logs')
+          .find({ $or: [{ user_id: userId }, { userId }], date: today })
+          .toArray();
+      } catch {}
+    }
+    if (!todayWater || todayWater.length === 0) {
+      todayWater = safeCall(() => getWaterLogs(userId, today), []);
+    }
+
     const waterTodayMl = Math.round((todayWater || []).reduce((s, w) => s + (Number(w.amount_ml) || 0), 0));
     const recentWater = safeCall(() => getWaterHistory(userId, 7), []).slice(0, 7);
 
@@ -372,72 +470,57 @@ function safeCall(fn, fallback) {
   try { return fn(); } catch { return fallback; }
 }
 
-async function loadFatLossScoped(userId) {
-  if (process.env.MONGODB_URI) {
+async function loadFatLossScoped(userId, mongo) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        const doc = await mongo.collection('fat_loss_programs').findOne({ userId });
-        if (doc) return doc;
-      }
+      const doc = await mongo.collection('fat_loss_programs').findOne({ userId });
+      if (doc) return doc;
     } catch {}
   }
   return safeCall(() => getFatLossProgram(userId), null);
 }
 
-async function loadWorkoutSessionsScoped(userId, state) {
-  if (process.env.MONGODB_URI) {
+async function loadWorkoutSessionsScoped(userId, state, mongo) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        const docs = await mongo.collection('workout_sessions').find({ userId }).toArray();
-        if (docs && docs.length > 0) return docs;
-      }
+      const docs = await mongo.collection('workout_sessions').find({ userId }).toArray();
+      if (docs && docs.length > 0) return docs;
     } catch {}
   }
   return Array.isArray(state?.workouts) ? state.workouts : [];
 }
 
-async function loadTemplatesScoped(userId, state) {
-  if (process.env.MONGODB_URI) {
+async function loadTemplatesScoped(userId, state, mongo) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        const doc = await mongo.collection('workout_templates').findOne({ userId });
-        if (Array.isArray(doc?.templates) && doc.templates.length > 0) return doc.templates;
-        const ut = await mongo.collection('user_templates').find({ userId }).toArray();
-        if (ut && ut.length > 0) return ut;
-      }
+      const doc = await mongo.collection('workout_templates').findOne({ userId });
+      if (Array.isArray(doc?.templates) && doc.templates.length > 0) return doc.templates;
+      const ut = await mongo.collection('user_templates').find({ userId }).toArray();
+      if (ut && ut.length > 0) return ut;
     } catch {}
   }
   return Array.isArray(state?.workoutTemplates) ? state.workoutTemplates : [];
 }
 
-async function loadScheduleScoped(userId, state) {
-  if (process.env.MONGODB_URI) {
+async function loadScheduleScoped(userId, state, mongo) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        const doc = await mongo.collection('weekly_schedules').findOne({ userId });
-        if (doc?.schedule) return doc.schedule;
-      }
+      const doc = await mongo.collection('weekly_schedules').findOne({ userId });
+      if (doc?.schedule) return doc.schedule;
     } catch {}
   }
   return state?.weeklySchedule || state?.week || {};
 }
 
-async function loadCardioScoped(userId, state) {
+async function loadCardioScoped(userId, state, mongo) {
   let mongoList = [];
-  if (process.env.MONGODB_URI) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        mongoList = await mongo.collection('cardio_logs')
-          .find({ $or: [{ userId }, { user_id: userId }] })
-          .sort({ date: -1, created_at: -1 })
-          .limit(15)
-          .toArray();
-      }
+      mongoList = await mongo.collection('cardio_logs')
+        .find({ $or: [{ userId }, { user_id: userId }] })
+        .sort({ date: -1, created_at: -1 })
+        .limit(15)
+        .toArray();
     } catch {}
   }
   if (mongoList.length > 0) return mongoList;
@@ -446,18 +529,15 @@ async function loadCardioScoped(userId, state) {
   return Array.isArray(state?.cardioLogs) ? state.cardioLogs : [];
 }
 
-async function loadAiWorkoutsScoped(userId, state) {
-  if (process.env.MONGODB_URI) {
+async function loadAiWorkoutsScoped(userId, state, mongo) {
+  if (mongo) {
     try {
-      const mongo = await getMongoDb();
-      if (mongo) {
-        const docs = await mongo.collection('ai_workout_sessions')
-          .find({ userId })
-          .sort({ date: -1, created_at: -1 })
-          .limit(10)
-          .toArray();
-        if (docs && docs.length > 0) return docs;
-      }
+      const docs = await mongo.collection('ai_workout_sessions')
+        .find({ userId })
+        .sort({ date: -1, created_at: -1 })
+        .limit(10)
+        .toArray();
+      if (docs && docs.length > 0) return docs;
     } catch {}
   }
   return safeCall(() => getAiWorkoutHistory(userId, 10), state?.aiWorkoutSessions || []);
