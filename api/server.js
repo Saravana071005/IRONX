@@ -11,6 +11,7 @@ import {
 } from '@simplewebauthn/server';
 import webpush from 'web-push';
 import { nutritionRoutes } from './nutrition/routes.js';
+import { aiCoachRoutes } from './ai/routes.js';
 import {
   clearAllNutritionDataForUser,
   getCanonicalUserNutritionGoals,
@@ -2527,7 +2528,17 @@ const routes = {
   },
 
   /* ---------- Nutrition Engine ---------- */
-  ...nutritionRoutes({ json, readBody, readSession })
+  ...nutritionRoutes({ json, readBody, readSession }),
+
+  /* ---------- Claude-Powered AI Personal Fitness Coach ---------- */
+  ...aiCoachRoutes({
+    json,
+    readBody,
+    readSession,
+    getUserById: uid => db.users.find(u => u.id === uid) || null,
+    readStateFn: readState,
+    writeStateFn: (uid, st) => atomicWrite(stateFile(uid), JSON.stringify(st))
+  })
 };
 
 /* ---------- Coach: disabled & removed ---------- */

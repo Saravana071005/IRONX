@@ -15,6 +15,7 @@ import {
 import { AI_EXERCISES, AI_EXERCISE_CATEGORIES } from '../lib/aiExercises.js'
 import { POSE_MODEL_INFO } from '../lib/poseEngine.js'
 import FatLossCoachSection from '../components/FatLossCoachSection.jsx'
+import IronxAiCoachDashboard from '../components/IronxAiCoachDashboard.jsx'
 
 const GPS_ACTIVITIES = [
   { id: 'Walking', label: 'Walking', icon: 'figureRun', hint: 'Pace & lap route' },
@@ -180,6 +181,9 @@ export default function Cardio() {
       {/* SECTION 1 (PRIMARY): AI HOME WORKOUT COACH */}
       {(sectionFilter === 'all' || sectionFilter === 'ai') && (
         <section aria-label={t('AI HOME WORKOUT COACH')} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Prominent Claude-Powered AI Personal Fitness Coach Agent */}
+          <IronxAiCoachDashboard onCardioLogged={loadHistories} />
+
           {/* 30-Day Adaptive Fat-Loss Coach (Beginner Program) */}
           <FatLossCoachSection aiHistory={mergedAiHistory} onAiSessionSaved={loadHistories} />
 
