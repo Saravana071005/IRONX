@@ -175,13 +175,13 @@ export default function Sidebar({ onStart, mobileOpen = false, onClose }) {
         <nav className="sidebar-nav">
           {!collapsed && <div className="sidebar-nav-group-title">{t('Navigation')}</div>}
           <NavItem k="home" icon="house" to="/home" label={t('Home')} />
-          <NavItem k="planner" icon="calendar" to="/planner" label={t('Weekly Planner')} />
-          <NavItem k="exercise-library" icon="list" to="/exercise-library" label={t('Exercise Library')} />
-          <NavItem k="workout" icon={S.active ? "play" : "dumbbell"} to="/workout" label={t('Workout')} badge={S.active ? '●' : null} />
-          <NavItem k="nutrition" icon="nutrition" to="/nutrition" label={t('Health Logs')} />
+          <NavItem k="planner" icon="calendar" to="/planner" label={t('Weekly')} />
           <NavItem k="cardio" icon="figureRun" to="/cardio" label={t('Cardio')} />
-          <NavItem k="stats" icon="chart" to="/stats" label={t('Stats')} />
+          <NavItem k="exercise-library" icon="book" to="/exercise-library" label={t('Exercise Library')} />
+          <NavItem k="workout" icon={S.active ? "play" : "dumbbell"} to="/workout" label={t('Workout')} badge={S.active ? '●' : null} />
+          <NavItem k="nutrition" icon="nutrition" to="/nutrition" label={t('Health Log')} />
           <NavItem k="history" icon="history" to="/history" label={t('History')} />
+          <NavItem k="stats" icon="chart" to="/stats" label={t('Stats')} />
 
           {!collapsed && <div className="sidebar-nav-group-title" style={{ marginTop: 14 }}>{t('Preferences')}</div>}
           <NavItem k="settings" icon="gear" to="/settings" label={t('Settings')} />

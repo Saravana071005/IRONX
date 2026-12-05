@@ -11,12 +11,13 @@ import { fmtDate, fmtNum, uid, todayISO } from '../lib/format.js'
 
 export default function History() {
   const nav = useNavigate()
-  const S = useStore(s => s.S)
+  const hookS = useStore(s => s.S)
+  const S = (typeof window === 'undefined' && useStore.getState().S) ? useStore.getState().S : hookS
   const update = useStore(s => s.update)
   const { toast } = useUI()
 
-  const workouts = S.workouts || []
-  const cardioLogs = S.cardioLogs || []
+  const workouts = (S?.workouts || []).filter(Boolean)
+  const cardioLogs = (S?.cardioLogs || []).filter(Boolean)
 
   const [activeTab, setActiveTab] = useState('All') // 'All', 'Strength', 'Cardio'
   const [search, setSearch] = useState('')
@@ -31,17 +32,18 @@ export default function History() {
     let totalDistanceKm = 0
 
     workouts.forEach(w => {
+      const ents = (w.entries || []).filter(Boolean)
       const dur = Math.round((w.end && w.start ? w.end - w.start : (w.dur || 0)) / 60000)
-      const isCardio = (w.entries || []).every(e => exOr(e.id)?.bp === 'cardio') || (w.name || '').toLowerCase().includes('cardio')
+      const isCardio = (ents.length > 0 && ents.every(e => exOr(e.id)?.bp === 'cardio')) || (w.name || '').toLowerCase().includes('cardio')
       if (isCardio) {
         totalCardioMin += dur
       } else {
         totalStrengthMin += dur
       }
 
-      ;(w.entries || []).forEach(e => {
+      ents.forEach(e => {
         ;(e.sets || []).forEach(s => {
-          if (s.done && !s.warmup) {
+          if (s && s.done && !s.warmup) {
             totalSets++
             totalReps += Number(s.r) || 0
             totalVolume += (Number(s.w) || 0) * (Number(s.r) || 0)
@@ -74,7 +76,8 @@ export default function History() {
     const list = []
 
     workouts.forEach(w => {
-      const isCardio = (w.entries || []).every(e => exOr(e.id)?.bp === 'cardio') || (w.name || '').toLowerCase().includes('cardio')
+      const ents = (w.entries || []).filter(Boolean)
+      const isCardio = (ents.length > 0 && ents.every(e => exOr(e.id)?.bp === 'cardio')) || (w.name || '').toLowerCase().includes('cardio')
       list.push({
         id: w.id,
         kind: isCardio ? 'cardio_legacy' : 'strength',
@@ -111,7 +114,7 @@ export default function History() {
         const w = item.data
         const matchName = (w.name || '').toLowerCase().includes(q)
         const matchDate = (w.d || '').includes(q)
-        const matchEx = (w.entries || []).some(e => {
+        const matchEx = (w.entries || []).filter(Boolean).some(e => {
           const ex = exOr(e.id)
           return (ex?.n || e.n || '').toLowerCase().includes(q)
         })
@@ -131,9 +134,9 @@ export default function History() {
       .slice(-7)
       .map(w => {
         let vol = 0
-        ;(w.entries || []).forEach(e => {
+        ;(w.entries || []).filter(Boolean).forEach(e => {
           ;(e.sets || []).forEach(s => {
-            if (s.done && !s.warmup) vol += (Number(s.w) || 0) * (Number(s.r) || 0)
+            if (s && s.done && !s.warmup) vol += (Number(s.w) || 0) * (Number(s.r) || 0)
           })
         })
         return {
@@ -430,10 +433,10 @@ export default function History() {
             // Strength Workout Card
             const w = item.data
             const durationMin = Math.round((w.end && w.start ? w.end - w.start : (w.dur || 0)) / 60000)
-            const entries = w.entries || []
-            const completedSets = entries.reduce((acc, e) => acc + (e.sets || []).filter(s => s.done).length, 0)
+            const entries = (w.entries || []).filter(Boolean)
+            const completedSets = entries.reduce((acc, e) => acc + (e.sets || []).filter(s => s && s.done).length, 0)
             const completedReps = entries.reduce(
-              (acc, e) => acc + (e.sets || []).filter(s => s.done).reduce((rAcc, s) => rAcc + (Number(s.r) || 0), 0),
+              (acc, e) => acc + (e.sets || []).filter(s => s && s.done).reduce((rAcc, s) => rAcc + (Number(s.r) || 0), 0),
               0
             )
             const hasPR = (w.prs || []).length > 0

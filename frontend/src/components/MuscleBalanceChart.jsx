@@ -127,7 +127,7 @@ export default function MuscleBalanceChart({ S }) {
     return workouts.filter(w => {
       if (!w) return false
       // Only workouts with at least one completed set
-      const hasCompletedSets = (w.entries || []).some(e => (e.sets || []).some(s => s && s.done))
+      const hasCompletedSets = (w.entries || []).some(e => e && (e.sets || []).some(s => s && s.done))
       if (!hasCompletedSets) return false
 
       const wDate = normalizeDateStr(w.d || w.date || w.start)
@@ -153,7 +153,7 @@ export default function MuscleBalanceChart({ S }) {
 
   const rated = useMemo(() => {
     return inWin.some(w =>
-      (w.entries || []).some(e => (e.sets || []).some(s => s && s.done && isHardSet(s)))
+      (w.entries || []).some(e => e && (e.sets || []).some(s => s && s.done && isHardSet(s)))
     )
   }, [inWin])
 

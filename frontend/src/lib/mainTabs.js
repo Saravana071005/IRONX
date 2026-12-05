@@ -1,6 +1,7 @@
 /**
  * IRONX Canonical Main Bottom Navigation Order & Swipe Navigation Logic
- * Strictly maintains non-circular left/right navigation across the 6 primary tabs.
+ * Strictly maintains non-circular left/right navigation across the 8 primary tabs:
+ * Home -> Weekly -> Cardio -> Exercise Library -> Workout -> Health Log -> History -> Stats
  */
 
 export const MAIN_TABS = [
@@ -45,12 +46,26 @@ export const MAIN_TABS = [
     icon: 'nutrition',
     to: '/nutrition',
     match: (cur) => cur === 'nutrition'
+  },
+  {
+    id: 'history',
+    label: 'History',
+    icon: 'history',
+    to: '/history',
+    match: (cur) => cur === 'history'
+  },
+  {
+    id: 'stats',
+    label: 'Stats',
+    icon: 'chart',
+    to: '/stats',
+    match: (cur) => cur === 'stats'
   }
 ]
 
 /**
- * Resolves the active index (0..5) ONLY when the user is on a top-level main tab route.
- * Sub-routes (e.g. /planner/day/mon, /plan/r/123) and utility pages (/stats, /history, /settings)
+ * Resolves the active index (0..7) ONLY when the user is on a top-level main tab route.
+ * Sub-routes (e.g. /planner/day/mon, /plan/r/123) and utility pages (/settings, /admin)
  * return -1 so nested editors or detail views are never accidentally swiped away.
  */
 export function getMainTabIndex(pathname) {
@@ -63,7 +78,7 @@ export function getMainTabIndex(pathname) {
 
 /**
  * Returns the target tab object for a swipe direction ('left' -> next, 'right' -> previous).
- * Non-circular: returns null at boundaries (Home swiped right, Health Log swiped left).
+ * Non-circular: returns null at boundaries (Home swiped right, Stats swiped left).
  */
 export function getSwipeTargetTab(pathname, direction) {
   const idx = getMainTabIndex(pathname)

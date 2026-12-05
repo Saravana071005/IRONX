@@ -115,11 +115,12 @@ export function BeginnerExerciseThumb({ exerciseId, size = 56 }) {
  * Opens a single selected exercise with play/pause control, form guide, breathing & mistakes.
  */
 export default function ExerciseDemoModal({ exercise, onClose, onStartExercise }) {
-  if (!exercise) return null
-  const demo = getBeginnerExerciseDemo(exercise.exerciseId || exercise.id)
   const [playing, setPlaying] = useState(true)
   const [useAltMedia, setUseAltMedia] = useState(false)
   const [imgErr, setImgErr] = useState(false)
+
+  if (!exercise) return null
+  const demo = getBeginnerExerciseDemo(exercise.exerciseId || exercise.id)
 
   const primaryUrl = useAltMedia
     ? (playing ? (demo.altAnimatedUrl || demo.animatedUrl) : (demo.altStillUrl || demo.stillUrl))

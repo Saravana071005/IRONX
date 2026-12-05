@@ -16,7 +16,7 @@ import { EXIDX } from './exercises.js'
  */
 export function generateWeeklyFitnessReport(S, targetDate = todayISO()) {
   const targetWeek = weekKey(targetDate)
-  const workouts = (S.workouts || []).filter(w => weekKey(w.d) === targetWeek)
+  const workouts = (S?.workouts || []).filter(w => w && weekKey(w.d) === targetWeek)
   
   // 1. Training Volume & Sets
   let totalSets = 0
@@ -25,9 +25,10 @@ export function generateWeeklyFitnessReport(S, targetDate = todayISO()) {
 
   for (const w of workouts) {
     for (const en of (w.entries || [])) {
+      if (!en) continue
       const ex = EXIDX[en.id]
       const name = ex ? ex.n : (en.name || 'Exercise')
-      const doneSets = (en.sets || []).filter(s => s.done && !s.warmup)
+      const doneSets = (en.sets || []).filter(s => s && s.done && !s.warmup)
       totalSets += doneSets.length
 
       for (const s of doneSets) {

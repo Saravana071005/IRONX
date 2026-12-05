@@ -5,7 +5,7 @@ import { t } from '../lib/i18n.js'
 import { MAIN_TABS } from '../lib/mainTabs.js'
 import Icon from './Icon.jsx'
 
-export default function TabBar({ onStart }) {
+export default function TabBar() {
   const nav = useNavigate()
   const loc = useLocation()
   const hookS = useStore(s => s.S)
@@ -16,11 +16,26 @@ export default function TabBar({ onStart }) {
   const scrollRef = useRef(null)
   const activeBtnRef = useRef(null)
 
-  if (!user && !isGuest) return null
-
   const cur = loc.pathname.split('/')[1] || 'home'
+  const showNav = !!(user || isGuest)
 
-  // Strictly the 6 main navigation tabs in the approved order
+  // Always call hooks unconditionally before early returns (Rules of Hooks compliance)
+  useEffect(() => {
+    if (!showNav) return
+    if (activeBtnRef.current && scrollRef.current) {
+      try {
+        activeBtnRef.current.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'center'
+        })
+      } catch {}
+    }
+  }, [cur, showNav])
+
+  if (!showNav) return null
+
+  // Strictly the 8 canonical navigation tabs in approved order
   const destinations = MAIN_TABS.map(tab => ({
     id: tab.id,
     label: t(tab.label),
@@ -29,17 +44,6 @@ export default function TabBar({ onStart }) {
     active: tab.match(cur),
     badge: tab.id === 'workout' ? !!S?.active : false
   }))
-
-  // Automatically scroll the active tab smoothly into view when active tab changes
-  useEffect(() => {
-    if (activeBtnRef.current && scrollRef.current) {
-      activeBtnRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-        inline: 'center'
-      })
-    }
-  }, [cur])
 
   return (
     <nav
@@ -55,6 +59,7 @@ export default function TabBar({ onStart }) {
             <button
               key={dest.id}
               ref={isActive ? activeBtnRef : null}
+              type="button"
               className={`tab-btn ${isActive ? 'on active' : ''}`}
               onClick={() => nav(dest.to)}
               aria-label={dest.label}

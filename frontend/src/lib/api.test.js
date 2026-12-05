@@ -56,4 +56,16 @@ describe('api client with AbortController timeout', () => {
 
     await expect(apiPromise).rejects.toThrow(/timeout/i)
   })
+
+  it('retries once cleanly when retries option is enabled on transient 503 failure', async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: 'Service waking' }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true }) })
+
+    const p = api('/api/config', { retries: 1 })
+    await vi.runAllTimersAsync()
+    const res = await p
+    expect(res).toEqual({ ok: true })
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2)
+  })
 })

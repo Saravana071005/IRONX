@@ -51,7 +51,7 @@ function Sheet({ sheet }) {
   }
   const onTouchMove = e => {
     const el = ref.current, d = drag.current
-    if (d.startY === null) return
+    if (!el || d.startY === null) return
     d.delta = e.touches[0].clientY - d.startY
     if (d.delta > 0 && el.scrollTop <= 0) {
       e.preventDefault()
@@ -59,9 +59,11 @@ function Sheet({ sheet }) {
       el.style.transform = `translateY(${d.delta}px)`
     } else d.delta = 0
   }
+  const onTouchMoveRef = useRef(onTouchMove)
+  onTouchMoveRef.current = onTouchMove
   const onTouchEnd = () => {
     const el = ref.current, d = drag.current
-    if (d.startY === null) return
+    if (!el || d.startY === null) return
     el.style.transition = 'transform .2s'
     if (d.delta > 90 && !sheet.locked) { el.style.transform = 'translateY(110%)'; setTimeout(() => closeSheet(sheet.id), 180) }
     else el.style.transform = ''
@@ -72,8 +74,9 @@ function Sheet({ sheet }) {
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    el.addEventListener('touchmove', onTouchMove, { passive: false })
-    return () => el.removeEventListener('touchmove', onTouchMove)
+    const handler = e => onTouchMoveRef.current(e)
+    el.addEventListener('touchmove', handler, { passive: false })
+    return () => el.removeEventListener('touchmove', handler)
   }, [])
 
   const close = () => closeSheet(sheet.id)

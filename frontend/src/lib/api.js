@@ -8,72 +8,95 @@ export const webauthnOK = () => !!(window.PublicKeyCredential && navigator.crede
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 
 export async function api(path, opts = {}) {
-  const { timeout = 12000, signal, headers, ...rest } = opts
+  const { timeout = 12000, retries = 0, silentAuthCheck = false, signal, headers, ...rest } = opts
   const url = path.startsWith('/api') ? (API_BASE + path) : path
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('gym_auth_token') : null
 
-  const controller = new AbortController()
-  let externalListener = null
-  if (signal) {
-    if (signal.aborted) {
-      controller.abort(signal.reason)
-    } else {
-      externalListener = () => controller.abort(signal.reason)
-      signal.addEventListener('abort', externalListener, { once: true })
-    }
-  }
-
-  const timer = timeout > 0 ? setTimeout(() => {
-    controller.abort(new DOMException(`Request timed out after ${timeout}ms`, 'TimeoutError'))
-  }, timeout) : null
-
-  const mergedHeaders = Object.assign(
-    { 'Content-Type': 'application/json' },
-    token ? { 'Authorization': `Bearer ${token}` } : {},
-    headers || {}
-  )
-
-  let body = rest.body
-  if (body !== undefined && body !== null) {
-    if (typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof URLSearchParams)) {
-      try {
-        body = JSON.stringify(body)
-      } catch (err) {
-        // preserve original body if stringify fails
+  const runAttempt = async () => {
+    const controller = new AbortController()
+    let externalListener = null
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort(signal.reason)
+      } else {
+        externalListener = () => controller.abort(signal.reason)
+        signal.addEventListener('abort', externalListener, { once: true })
       }
     }
-    if (body instanceof FormData) {
-      delete mergedHeaders['Content-Type']
+
+    const timer = timeout > 0 ? setTimeout(() => {
+      controller.abort(new DOMException(`Request timed out after ${timeout}ms`, 'TimeoutError'))
+    }, timeout) : null
+
+    const mergedHeaders = Object.assign(
+      { 'Content-Type': 'application/json' },
+      token ? { 'Authorization': `Bearer ${token}` } : {},
+      headers || {}
+    )
+
+    let body = rest.body
+    if (body !== undefined && body !== null) {
+      if (typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof URLSearchParams)) {
+        try {
+          body = JSON.stringify(body)
+        } catch (err) {
+          // preserve original body if stringify fails
+        }
+      }
+      if (body instanceof FormData) {
+        delete mergedHeaders['Content-Type']
+      }
+    }
+
+    try {
+      const r = await fetch(url, {
+        ...rest,
+        body,
+        credentials: 'include',
+        headers: mergedHeaders,
+        signal: controller.signal
+      })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        const e = new Error(data.error || ('HTTP ' + r.status))
+        e.status = r.status
+        if (r.status === 401) {
+          e.isAuthExpired = true
+          if (!silentAuthCheck && typeof window !== 'undefined') {
+            try { window.dispatchEvent(new CustomEvent('ironx:auth-expired', { detail: { path } })) } catch {}
+          }
+        }
+        throw e
+      }
+      return data
+    } catch (err) {
+      if (err.name === 'AbortError' || err.name === 'TimeoutError' || controller.signal.aborted) {
+        const timeoutErr = new Error(`Network timeout on ${path} after ${timeout}ms`)
+        timeoutErr.name = 'TimeoutError'
+        timeoutErr.status = 408
+        throw timeoutErr
+      }
+      throw err
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (signal && externalListener) {
+        signal.removeEventListener('abort', externalListener)
+      }
     }
   }
 
-  try {
-    const r = await fetch(url, {
-      ...rest,
-      body,
-      credentials: 'include',
-      headers: mergedHeaders,
-      signal: controller.signal
-    })
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok) {
-      const e = new Error(data.error || ('HTTP ' + r.status))
-      e.status = r.status
-      throw e
-    }
-    return data
-  } catch (err) {
-    if (err.name === 'AbortError' || err.name === 'TimeoutError' || controller.signal.aborted) {
-      const timeoutErr = new Error(`Network timeout on ${path} after ${timeout}ms`)
-      timeoutErr.name = 'TimeoutError'
-      timeoutErr.status = 408
-      throw timeoutErr
-    }
-    throw err
-  } finally {
-    if (timer) clearTimeout(timer)
-    if (signal && externalListener) {
-      signal.removeEventListener('abort', externalListener)
+  let attempt = 0
+  while (true) {
+    try {
+      return await runAttempt()
+    } catch (err) {
+      const isTransient = err.status === 408 || err.status === 502 || err.status === 503 || err.status === 504 || err.name === 'TypeError'
+      if (attempt < retries && isTransient && !(signal?.aborted)) {
+        attempt++
+        await new Promise(r => setTimeout(r, 350 * attempt))
+        continue
+      }
+      throw err
     }
   }
 }

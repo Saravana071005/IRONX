@@ -146,10 +146,11 @@ function PRVaultCard({ S }) {
 }
 export default function Stats() {
   const nav = useNavigate()
-  const S = useStore(s => s.S)
-  const workouts = S.workouts || []
-  const cardioLogs = S.cardioLogs || []
-  const bodyweight = S.bodyweight || []
+  const hookS = useStore(s => s.S)
+  const S = (typeof window === 'undefined' && useStore.getState().S) ? useStore.getState().S : hookS
+  const workouts = (S?.workouts || []).filter(Boolean)
+  const cardioLogs = (S?.cardioLogs || []).filter(Boolean)
+  const bodyweight = (S?.bodyweight || []).filter(Boolean)
 
   const [period, setPeriod] = useState('Week')
   const [range, setRange] = useState(30)
@@ -216,12 +217,12 @@ export default function Stats() {
   const monthW = workouts.filter(w => (w.d || '').slice(0, 7) === todayISO().slice(0, 7)).length
 
   // Exercise Progress Curve Data
-  const exHist = [...new Set(workouts.flatMap(w => (w.entries || []).map(e => e.id)))].filter(id => EXIDX[id]).sort((a, b) => EXIDX[a].n < EXIDX[b].n ? -1 : 1)
+  const exHist = [...new Set(workouts.flatMap(w => (w.entries || []).filter(Boolean).map(e => e.id)))].filter(id => EXIDX[id]).sort((a, b) => EXIDX[a].n < EXIDX[b].n ? -1 : 1)
   const curEx = exId && exHist.includes(exId) ? exId : exHist[0] || null
 
   const curMode = curEx ? (() => {
     for (let i = workouts.length - 1; i >= 0; i--) {
-      const en = (workouts[i].entries || []).find(e => e.id === curEx)
+      const en = (workouts[i].entries || []).find(e => e && e.id === curEx)
       if (en) return modeOf({ ...(en.target || {}), id: curEx })
     }
     return modeOf({ id: curEx })
@@ -233,11 +234,11 @@ export default function Stats() {
   let exPts = [], exList = [], exBest = 0
   if (curEx) {
     workouts.forEach(w => {
-      const en = (w.entries || []).find(e => e.id === curEx)
+      const en = (w.entries || []).find(e => e && e.id === curEx)
       if (en) {
-        const mx = Math.max(0, ...(en.sets || []).filter(s => s.done).map(metric), curCardio || curTimed ? 0 : (en.topW || 0))
+        const mx = Math.max(0, ...(en.sets || []).filter(s => s && s.done).map(metric), curCardio || curTimed ? 0 : (en.topW || 0))
         if (mx > 0) {
-          exPts.push({ t: w.start, y: mx, d: w.d, sets: (en.sets || []).filter(s => s.done), target: en.target })
+          exPts.push({ t: w.start, y: mx, d: w.d, sets: (en.sets || []).filter(s => s && s.done), target: en.target })
           if (mx > exBest) exBest = mx
         }
       }
@@ -509,7 +510,7 @@ export default function Stats() {
                   sheetTitle={t('Exercise progress')}
                   value={curEx}
                   onChange={setExId}
-                  options={exHist.map(id => ({ value: id, label: EXIDX[id].n }))}
+                  options={exHist.map(id => ({ value: id, label: EXIDX[id]?.n || id }))}
                 />
               </div>
               {exOpts.length > 1 && (
@@ -537,7 +538,7 @@ export default function Stats() {
               </div>
               <div className="small dim" style={{ marginTop: 8 }}>
                 {onEff ? t('Average effort per workout') : onE1 ? t('Estimated 1RM per workout') : curCardio ? t('Top speed per workout') : curTimed ? t('Longest hold per workout') : t('Best set weight per workout')}
-                {onEff ? '' : <> · {t('Best:')}{' '}<b className="accent">{fmtNum(onE1 ? e1Best.est : exBest)} {onE1 ? S.unit : exUnit}</b></>}
+                {onEff ? '' : <> · {t('Best:')}{' '}<b className="accent">{fmtNum(onE1 ? (e1Best?.est ?? exBest) : exBest)} {onE1 ? S.unit : exUnit}</b></>}
               </div>
             </>
           ) : (

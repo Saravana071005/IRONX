@@ -17,22 +17,27 @@ export default function Media({ ex, id, compact, minimizable }) {
   const [isLoaded, setIsLoaded] = useState(false)
   const gifSize = useStore(s => s.S.gifSize)
   const update = useStore(s => s.update)
-  if (!ex.gif && !ex.customImage) return null
+  const hasMedia = !!(ex?.gif || ex?.customImage)
   const mini = minimizable && gifSize === 'mini'
   const toggleSize = e => { e.stopPropagation(); update(s => { s.gifSize = mini ? 'full' : 'mini' }) }
-  const currentSrc = ex.customImage || (
-    fallbackUsed
-      ? (playing ? cdnGifSrc(ex) : cdnImgSrc(ex))
-      : (playing ? gifSrc(ex) : imgSrc(ex))
-  )
+  const currentSrc = !hasMedia
+    ? ''
+    : (ex.customImage || (
+        fallbackUsed
+          ? (playing ? cdnGifSrc(ex) : cdnImgSrc(ex))
+          : (playing ? gifSrc(ex) : imgSrc(ex))
+      ))
 
   useEffect(() => {
+    if (!currentSrc) return
     if (isMediaLoaded(currentSrc)) {
       setIsLoaded(true)
     } else {
       setIsLoaded(false)
     }
   }, [currentSrc])
+
+  if (!hasMedia) return null
 
   return (
     <div className={'exmedia' + (compact ? ' compact' : '') + (mini ? ' mini' : '')} id={id} onClick={() => setPlaying(p => !p)}>

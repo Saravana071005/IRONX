@@ -966,9 +966,10 @@ function ActiveWorkout() {
   const syncActiveWorkout = useStore(s => s.syncActiveWorkout)
   const fieldDebounceRef = useRef(null)
   const { startRest, stopRest } = useUI()
-  const A = S.active
+  const rawActive = S.active
+  const A = rawActive ? { ...rawActive, entries: Array.isArray(rawActive.entries) ? rawActive.entries : [] } : { id: '', cur: 0, entries: [] }
   const units = supersetUnits(A.entries)
-  const cur = Math.min(A.cur, Math.max(0, A.entries.length - 1))
+  const cur = Math.min(A.cur || 0, Math.max(0, A.entries.length - 1))
   const unit = A.entries.length ? unitOf(units, cur) : []
   const unitIdx = units.findIndex(u => u === unit)
   const isSuperset = unit.length > 1

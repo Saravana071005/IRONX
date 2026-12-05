@@ -378,8 +378,8 @@ export function loadOf(items, customEx = []) {
  * further.
  */
 export const loadOfWorkouts = (workouts, pick, customEx = []) =>
-  loadOf((workouts || []).flatMap(w =>
-    (w.entries || []).map(e => ({
+  loadOf((workouts || []).filter(Boolean).flatMap(w =>
+    (w.entries || []).filter(Boolean).map(e => ({
       id: e.id,
       entry: e,
       sets: (e.sets || []).filter(s => s && s.done && (!pick || pick(s))).length
@@ -432,13 +432,15 @@ export function muscleDetailsFor(muscleSlug, workouts, pick) {
   let totalEffSets = 0
 
   for (const w of workouts) {
+    if (!w) continue
     for (const en of (w.entries || [])) {
+      if (!en) continue
       const ex = EXIDX[en.id]
       const mWeights = musclesOf(ex)
       const weightFactor = mWeights[muscleSlug] || 0
       if (weightFactor <= 0) continue
 
-      const doneSets = (en.sets || []).filter(s => s.done && (!pick || pick(s)))
+      const doneSets = (en.sets || []).filter(s => s && s.done && (!pick || pick(s)))
       if (!doneSets.length) continue
 
       const count = doneSets.length

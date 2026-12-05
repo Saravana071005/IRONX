@@ -149,6 +149,7 @@ db.subs = db.subs || [];
 db.invites = db.invites || [];
 
 let mongoIndexesEnsured = false;
+let mongoSyncedOnce = false;
 async function syncFromMongo() {
   if (!process.env.MONGODB_URI) return;
   try {
@@ -166,6 +167,7 @@ async function syncFromMongo() {
     if (users && Array.isArray(users)) db.users = users;
     if (creds && Array.isArray(creds)) db.creds = creds;
     if (invites && Array.isArray(invites)) db.invites = invites;
+    mongoSyncedOnce = true;
   } catch (err) {
     console.error('Mongo sync error:', err.message);
     throw err;
@@ -182,7 +184,7 @@ async function ensureMongoSync() {
   }
   return syncPromise;
 }
-syncFromMongo().catch(() => {});
+ensureMongoSync().catch(() => {});
 
 const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id));
 function saveDb(specificUser = null) {
@@ -2558,9 +2560,10 @@ export async function handleRequest(req, res) {
 
   // Health check probes, root informational endpoint, OAuth routes, and ARD manifest must never be blocked by or fail from background database sync
   const isHealthCheck = pathname === '/' || pathname === '/api/health' || pathname === '/api/health/db' || pathname.startsWith('/api/auth/google') || pathname.includes('.well-known');
-  if (!isHealthCheck) {
+  if (!isHealthCheck && process.env.MONGODB_URI && (!mongoSyncedOnce || db.users.length === 0)) {
     try {
-      const syncTimeout = new Promise(resolve => setTimeout(resolve, 1500));
+      const waitMs = db.users.length === 0 ? 5500 : 1500;
+      const syncTimeout = new Promise(resolve => setTimeout(resolve, waitMs));
       await Promise.race([ensureMongoSync(), syncTimeout]);
     } catch (err) {
       console.error('ensureMongoSync non-blocking error:', err.message);

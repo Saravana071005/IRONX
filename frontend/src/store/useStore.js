@@ -240,6 +240,9 @@ export const useStore = create((set, get) => {
     }
   }
 
+  let bootInFlight = null
+  let pullInFlight = null
+
   // Everything a sign-out leaves behind on this device, whichever way it was triggered.
   const clearLocalSession = () => {
     const user = get().user
@@ -728,30 +731,35 @@ export const useStore = create((set, get) => {
       }
     },
     async pullState() {
-      try {
-        const { state } = await api('/api/data', { timeout: 3500 })
-        const S = get().S
-        const currentUser = get().user
-        const dirty = localStorage.getItem('gym_dirty') === '1'
-        if (state && currentUser && (!hasData(S) || ((state._ts || 0) >= (S._ts || 0) && !dirty))) {
-          const mirror = loadActiveWorkoutLocally(currentUser.id)
-          const localActive = mirror?.active || S.active
-          const next = Object.assign(clone(DEF), state)
-          if (localActive) {
-            next.active = localActive
-          } else if (state.active) {
-            next.active = state.active
-            saveActiveWorkoutLocally(state.active, currentUser.id)
+      if (pullInFlight) return pullInFlight
+      pullInFlight = (async () => {
+        try {
+          const { state } = await api('/api/data', { timeout: 6500, retries: 1, silentAuthCheck: true })
+          const S = get().S
+          const currentUser = get().user
+          const dirty = localStorage.getItem('gym_dirty') === '1'
+          if (state && currentUser && (!hasData(S) || ((state._ts || 0) >= (S._ts || 0) && !dirty))) {
+            const mirror = loadActiveWorkoutLocally(currentUser.id)
+            const localActive = mirror?.active || S.active
+            const next = Object.assign(clone(DEF), state)
+            if (localActive) {
+              next.active = localActive
+            } else if (state.active) {
+              next.active = state.active
+              saveActiveWorkoutLocally(state.active, currentUser.id)
+            }
+            persist(next, false)
+            applyThemeToDocument(next)
+            localStorage.removeItem('gym_dirty')
+          } else if (state && !hasData(get().S)) {
+            const next = Object.assign(clone(DEF), state)
+            persist(next, false)
+            applyThemeToDocument(next)
           }
-          persist(next, false)
-          applyThemeToDocument(next)
-          localStorage.removeItem('gym_dirty')
-        } else if (state && !hasData(get().S)) {
-          const next = Object.assign(clone(DEF), state)
-          persist(next, false)
-          applyThemeToDocument(next)
-        }
-      } catch (e) { /* offline — keep local */ }
+        } catch (e) { /* offline — keep local */ }
+        finally { pullInFlight = null }
+      })()
+      return pullInFlight
     },
 
     async resetAccount(scope = 'fitness_only') {
@@ -847,62 +855,70 @@ export const useStore = create((set, get) => {
       persist(Object.assign(clone(DEF), buildDemoState()), false)
     },
 
-    // Boot: ask the server who we are, then pull.
+    // Boot: ask the server who we are, then pull (deduplicated against StrictMode / repeated triggers).
     async boot() {
-      // Mobile build: no backend either — restore from the file mirror (the durable copy;
-      // localStorage may have been evicted since the last run) and go straight in.
-      if (MOBILE) {
-        const saved = await nativeLoad()
-        const S = get().S
-        if (saved && (!hasData(S) || (saved._ts || 0) >= (S._ts || 0))) {
-          persist(Object.assign(clone(DEF), saved), false)
-        } else if (hasData(S)) {
-          nativeSave(S)   // first run after an update from a file-less version: seed the mirror
-        }
-        get().setGuest(true)
-        syncReminder(get().S)
-        set({ ready: true })
-        return
-      }
-      // Demo build (GitHub Pages): no backend at all — seed once, stay in guest mode.
-      if (DEMO) {
-        if (!localStorage.getItem(DEMO_SEEDED)) {
-          localStorage.setItem(DEMO_SEEDED, '1')
-          await get().resetDemo()
-        }
-        get().setGuest(true)
-        set({ ready: true })
-        return
-      }
-      // Web / Standalone PWA: local state is ready immediately (0ms cold-start latency!)
-      set({ ready: true })
-
-      // Background remote sync: runs asynchronously without delaying local UI interactivity
-      try {
-        const hasStoredAuth = typeof localStorage !== 'undefined' && !!(localStorage.getItem('gym_auth_token') || localStorage.getItem('gym_user'))
-        const [configRes, meRes] = await Promise.allSettled([
-          api('/api/config', { timeout: 2500 }),
-          hasStoredAuth ? api('/api/me', { timeout: 2500 }) : Promise.resolve({ user: null })
-        ])
-        if (configRes.status === 'fulfilled') set({ config: configRes.value })
-        if (meRes.status === 'fulfilled' && meRes.value?.user) {
-          const remoteUser = meRes.value.user
-          get().setUser(remoteUser)
-          await get().pullState()
-          await flushQueue(remoteUser.id, (path, opts) => api(path, opts)).catch(() => {})
-          set({ syncStatus: getSyncStatus(remoteUser.id) })
-          if (typeof window !== "undefined" && window.__IH_TIMINGS) window.__IH_TIMINGS.remoteSync = Math.round(performance.now() - (window.__IH_START || 0))
-
-          const tz = localTZ()
-          if (get().S.reminder?.on && get().S.reminder.tz !== tz) {
-            get().update(s => { s.reminder = { ...s.reminder, tz } })
+      if (bootInFlight) return bootInFlight
+      bootInFlight = (async () => {
+        // Mobile build: no backend either — restore from the file mirror (the durable copy;
+        // localStorage may have been evicted since the last run) and go straight in.
+        if (MOBILE) {
+          const saved = await nativeLoad()
+          const S = get().S
+          if (saved && (!hasData(S) || (saved._ts || 0) >= (S._ts || 0))) {
+            persist(Object.assign(clone(DEF), saved), false)
+          } else if (hasData(S)) {
+            nativeSave(S)   // first run after an update from a file-less version: seed the mirror
           }
-        } else if (meRes.status === 'rejected' && meRes.reason?.status === 401) {
-          get().setUser(null)
+          get().setGuest(true)
+          syncReminder(get().S)
+          set({ ready: true })
+          return
         }
-      } catch (e) {
-        /* offline / timeout / sleeping backend - proceed uninterrupted with cached local state */
-      }
+        // Demo build (GitHub Pages): no backend at all — seed once, stay in guest mode.
+        if (DEMO) {
+          if (!localStorage.getItem(DEMO_SEEDED)) {
+            localStorage.setItem(DEMO_SEEDED, '1')
+            await get().resetDemo()
+          }
+          get().setGuest(true)
+          set({ ready: true })
+          return
+        }
+        // Web / Standalone PWA: local state is ready immediately (0ms cold-start latency!)
+        set({ ready: true })
+
+        // Background remote sync: runs asynchronously without delaying local UI interactivity
+        try {
+          const hasStoredAuth = typeof localStorage !== 'undefined' && !!(localStorage.getItem('gym_auth_token') || localStorage.getItem('gym_user'))
+          const [configRes, meRes] = await Promise.allSettled([
+            api('/api/config', { timeout: 6500, retries: 1, silentAuthCheck: true }),
+            hasStoredAuth ? api('/api/me', { timeout: 6500, retries: 1, silentAuthCheck: true }) : Promise.resolve({ user: null })
+          ])
+          if (configRes.status === 'fulfilled') set({ config: configRes.value })
+          if (meRes.status === 'fulfilled' && meRes.value?.user) {
+            const remoteUser = meRes.value.user
+            get().setUser(remoteUser)
+            await get().pullState()
+            await flushQueue(remoteUser.id, (path, opts) => api(path, opts)).catch(() => {})
+            set({ syncStatus: getSyncStatus(remoteUser.id) })
+            if (typeof window !== "undefined" && window.__IH_TIMINGS) window.__IH_TIMINGS.remoteSync = Math.round(performance.now() - (window.__IH_START || 0))
+
+            const tz = localTZ()
+            if (get().S.reminder?.on && get().S.reminder.tz !== tz) {
+              get().update(s => { s.reminder = { ...s.reminder, tz } })
+            }
+          } else if (meRes.status === 'rejected' && meRes.reason?.status === 401) {
+            // Session expired cleanly: do not crash active UI or throw uncaught errors
+            try { localStorage.removeItem('gym_auth_token') } catch {}
+            get().setUser(null)
+          }
+        } catch (e) {
+          /* offline / timeout / sleeping backend - proceed uninterrupted with cached local state */
+        }
+      })().finally(() => {
+        bootInFlight = null
+      })
+      return bootInFlight
     }
   }
 })

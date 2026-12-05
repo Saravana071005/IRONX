@@ -8,7 +8,8 @@ export default function Heatmap({ S, onDay }) {
   useEffect(() => { if (wrapRef.current) wrapRef.current.scrollLeft = wrapRef.current.scrollWidth }, [])
 
   const agg = {}
-  S.workouts.forEach(w => {
+  ;(S?.workouts || []).filter(Boolean).forEach(w => {
+    if (!w.d) return
     const a = agg[w.d] = agg[w.d] || { n: 0, vol: 0, min: 0 }
     a.n++; a.vol += w.vol || 0
     a.min += Math.max(0, Math.round(((w.end || w.start) - w.start) / 60000))

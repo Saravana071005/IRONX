@@ -42,9 +42,9 @@ export const scaleName = kind => EFFORT[kind].hd
 // Every finished set in the profile, oldest first. `fn` gets the set plus the workout it
 // belongs to, which is what the windowed and per-week views need.
 function eachDoneSet(S, fn) {
-  ;(S.workouts || []).forEach(w =>
-    (w.entries || []).forEach(e =>
-      (e.sets || []).forEach(s => { if (s.done) fn(s, w, e) })))
+  ;(S?.workouts || []).filter(Boolean).forEach(w =>
+    (w.entries || []).filter(Boolean).forEach(e =>
+      (e.sets || []).forEach(s => { if (s && s.done) fn(s, w, e) })))
 }
 
 // A window in days, counted back from now. 0 = everything, which is also what an empty

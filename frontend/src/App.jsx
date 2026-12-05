@@ -27,26 +27,68 @@ import RestTimer from './components/RestTimer.jsx'
 // On-demand start flow to decouple heavy sheets modal bundle from initial load
 const handleStartFlow = (...args) => import('./sheets.jsx').then(m => m.startFlow(...args))
 
+// Resilient lazy loader: retries transient network failures once, and if a post-deploy
+// stale HTML/SW cache references an expired chunk hash, purges SW caches & recovers cleanly at most once.
+function lazyWithRetry(importer) {
+  return lazy(async () => {
+    try {
+      const mod = await importer()
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('ironx_chunk_recovered')
+      }
+      return mod
+    } catch (firstErr) {
+      await new Promise(r => setTimeout(r, 350))
+      try {
+        const mod = await importer()
+        return mod
+      } catch (retryErr) {
+        const msg = String(retryErr?.message || firstErr?.message || '')
+        const isChunkErr = /dynamically imported module|Loading chunk|Importing a module script failed|Failed to fetch/i.test(msg)
+        if (
+          isChunkErr &&
+          typeof window !== 'undefined' &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine !== false &&
+          typeof sessionStorage !== 'undefined' &&
+          sessionStorage.getItem('ironx_chunk_recovered') !== '1'
+        ) {
+          sessionStorage.setItem('ironx_chunk_recovered', '1')
+          try {
+            if ('caches' in window) {
+              const keys = await caches.keys()
+              await Promise.all(keys.filter(k => k.startsWith('ironx-')).map(k => caches.delete(k)))
+            }
+          } catch {}
+          window.location.reload()
+          return new Promise(() => {})
+        }
+        throw retryErr
+      }
+    }
+  })
+}
+
 // Lazy-loaded views and routes for optimal bundle code splitting
-const Login = lazy(() => import('./views/Login.jsx'))
-const Home = lazy(() => import('./views/Home.jsx'))
+const Login = lazyWithRetry(() => import('./views/Login.jsx'))
+const Home = lazyWithRetry(() => import('./views/Home.jsx'))
 
 // Lazy-loaded routes for code-splitting and ultra-fast initial bundle
-const Plan = lazy(() => import('./views/Plan.jsx'))
-const RoutineEdit = lazy(() => import('./views/RoutineEdit.jsx'))
-const Workout = lazy(() => import('./views/Workout.jsx'))
-const Stats = lazy(() => import('./views/Stats.jsx'))
-const History = lazy(() => import('./views/History.jsx'))
-const Library = lazy(() => import('./views/Library.jsx'))
-const Settings = lazy(() => import('./views/Settings.jsx'))
-const Admin = lazy(() => import('./views/Admin.jsx'))
-const Nutrition = lazy(() => import('./views/Nutrition.jsx'))
-const Cardio = lazy(() => import('./views/Cardio.jsx'))
-const WeeklyPlanner = lazy(() => import('./views/WeeklyPlanner.jsx'))
-const DayPlanner = lazy(() => import('./views/DayPlanner.jsx'))
-const ExerciseLibrary = lazy(() => import('./views/ExerciseLibrary.jsx'))
-const ProfileSetup = lazy(() => import('./views/ProfileSetup.jsx'))
-const AuthCallback = lazy(() => import('./views/AuthCallback.jsx'))
+const Plan = lazyWithRetry(() => import('./views/Plan.jsx'))
+const RoutineEdit = lazyWithRetry(() => import('./views/RoutineEdit.jsx'))
+const Workout = lazyWithRetry(() => import('./views/Workout.jsx'))
+const Stats = lazyWithRetry(() => import('./views/Stats.jsx'))
+const History = lazyWithRetry(() => import('./views/History.jsx'))
+const Library = lazyWithRetry(() => import('./views/Library.jsx'))
+const Settings = lazyWithRetry(() => import('./views/Settings.jsx'))
+const Admin = lazyWithRetry(() => import('./views/Admin.jsx'))
+const Nutrition = lazyWithRetry(() => import('./views/Nutrition.jsx'))
+const Cardio = lazyWithRetry(() => import('./views/Cardio.jsx'))
+const WeeklyPlanner = lazyWithRetry(() => import('./views/WeeklyPlanner.jsx'))
+const DayPlanner = lazyWithRetry(() => import('./views/DayPlanner.jsx'))
+const ExerciseLibrary = lazyWithRetry(() => import('./views/ExerciseLibrary.jsx'))
+const ProfileSetup = lazyWithRetry(() => import('./views/ProfileSetup.jsx'))
+const AuthCallback = lazyWithRetry(() => import('./views/AuthCallback.jsx'))
 
 bindUI(useUI)   // lets the shared controls open sheets without importing the store at module scope
 
@@ -68,7 +110,9 @@ function applyPrefs(S) {
 function Shell() {
   const navigate = useNavigate()
   const loc = useLocation()
-  const { S, user, ready } = useStore()
+  const S = useStore(s => s.S)
+  const user = useStore(s => s.user)
+  const ready = useStore(s => s.ready)
   const isGuest = useStore(s => s.isGuest())
   const langV = useLang()   // re-renders the whole shell when the language (pack) changes
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
@@ -80,6 +124,20 @@ function Shell() {
   const prevTabIdxRef = useRef(getMainTabIndex(loc.pathname))
 
   useEffect(() => { setNav(navigate) }, [navigate])
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    let lastShownAt = 0
+    const onAuthExpired = () => {
+      const now = Date.now()
+      if (now - lastShownAt < 30000) return
+      lastShownAt = now
+      try {
+        useUI.getState().toast(t('Session expired — please sign in again to sync cloud data'))
+      } catch {}
+    }
+    window.addEventListener('ironx:auth-expired', onAuthExpired)
+    return () => window.removeEventListener('ironx:auth-expired', onAuthExpired)
+  }, [])
   useEffect(() => { applyPrefs(S) }, [S.theme, S.accent, S.stealthDim, S.stealthMode])
   useEffect(() => { setLang(S.lang || 'en') }, [S.lang])
   useEffect(() => { document.documentElement.lang = S.lang || 'en' }, [langV, S.lang])
@@ -154,7 +212,7 @@ function Shell() {
   const isProfileSetup = loc.pathname === '/profile-setup'
   const authed = user || isGuest
 
-  // Horizontal swipe navigation handlers for the 6 main tabs (touch on mobile PWA + quick mouse drag on desktop)
+  // Horizontal swipe navigation handlers for the 8 main tabs (touch on mobile PWA + quick mouse drag on desktop)
   const isSwipeAllowedNow = (target) => {
     if (!authed || isAuthCallback || isProfileSetup) return false
     if (getMainTabIndex(loc.pathname) < 0) return false
@@ -368,7 +426,7 @@ function Shell() {
               }
             }}
           >
-            <ErrorBoundary>
+            <ErrorBoundary resetKey={loc.pathname}>
               <Suspense fallback={
                 <div style={{ paddingTop: '38vh', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
                   <div className="simple-loading-spinner" />

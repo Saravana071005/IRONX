@@ -55,8 +55,8 @@ export function bestSetOf(entry, formula = DEFAULT_FORMULA) {
 // Chronological, matching the order workouts are appended in.
 export function e1rmSeries(S, exId, formula = DEFAULT_FORMULA) {
   const pts = []
-  ;(S.workouts || []).forEach(w => {
-    const entry = w.entries.find(e => e.id === exId)
+  ;(S?.workouts || []).filter(Boolean).forEach(w => {
+    const entry = (w.entries || []).find(e => e && e.id === exId)
     if (!entry) return
     const best = bestSetOf(entry, formula)
     if (best) pts.push({ t: w.start, d: w.d, y: best.est, w: best.w, r: best.r })

@@ -5,36 +5,86 @@ import Icon from './Icon.jsx'
 import { Button } from './ui.jsx'
 
 /**
- * Last line of defence: one bad render used to blank the whole app, with no way back —
- * a workout referencing an exercise the build doesn't know would white-screen and, since
- * the running workout is persisted, do it again on every reload.
- *
- * Sits inside #app so the tab bar stays usable; the shell keys this subtree on the route,
- * so switching tabs re-mounts it and clears the error by itself.
+ * In-place React error boundary with transient retry and route-safe isolation.
+ * Never traps the user inside a forced full-page reload loop; switching routes
+ * or clicking "Try Again" clears transient errors while preserving workout state.
  */
 export default class ErrorBoundary extends Component {
-  constructor(props) { super(props); this.state = { failed: false } }
-  static getDerivedStateFromError() { return { failed: true } }
-  componentDidCatch(err) { console.error('IRONX render error:', err) }
+  constructor(props) {
+    super(props)
+    this.state = { failed: false, error: null }
+  }
+
+  static getDerivedStateFromError(error) {
+    return { failed: true, error }
+  }
+
+  static getDerivedStateFromProps(props, state) {
+    if (state.failed && props.resetKey !== undefined && props.resetKey !== state.lastResetKey) {
+      return { failed: false, error: null, lastResetKey: props.resetKey }
+    }
+    if (props.resetKey !== undefined && props.resetKey !== state.lastResetKey) {
+      return { lastResetKey: props.resetKey }
+    }
+    return null
+  }
+
+  componentDidCatch(err, info) {
+    console.error('IRONX render error:', err, info)
+  }
 
   render() {
     if (!this.state.failed) return this.props.children
-    const active = useStore.getState().S.active
+
+    const active = useStore.getState().S?.active
+    const msg = String(this.state.error?.message || '')
+    const isNetworkOrChunk = /fetch|chunk|module|import|network|timeout/i.test(msg)
+
     return (
       <div className="narrow">
-        <div className="empty" style={{ marginTop: '18vh' }}>
+        <div className="empty" style={{ marginTop: '14vh' }}>
           <div className="ico"><Icon name="info" /></div>
-          <div style={{ fontWeight: 600, marginBottom: 6 }}>{t('Something went wrong')}</div>
-          {t('This screen could not be drawn. Your data is safe on this device.')}
+          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>
+            {isNetworkOrChunk ? t('Connection hiccup loading this view') : t('Could not display this screen')}
+          </div>
+          <div style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--label-2)' }}>
+            {isNetworkOrChunk
+              ? t('Check your internet connection and tap Try Again. Your local workout data is safe.')
+              : t('An unexpected error occurred on this screen. Your data remains safe on this device.')}
+          </div>
         </div>
-        <Button variant="primary" icon="reset" onClick={() => location.reload()}>{t('Reload IRONX')}</Button>
-        {active && <>
-          <div style={{ height: 8 }} />
-          <Button variant="danger" icon="trash" onClick={() => {
-            useStore.getState().update(s => { s.active = null })
-            location.reload()
-          }}>{t('Discard the running workout')}</Button>
-        </>}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Button
+            variant="primary"
+            icon="refresh"
+            onClick={() => this.setState({ failed: false, error: null })}
+          >
+            {t('Try Again')}
+          </Button>
+          <Button
+            variant="secondary"
+            icon="house"
+            onClick={() => {
+              this.setState({ failed: false, error: null })
+              if (typeof window !== 'undefined') window.location.hash = '#/home'
+            }}
+          >
+            {t('Go to Home')}
+          </Button>
+          {active && (
+            <Button
+              variant="danger"
+              icon="trash"
+              onClick={() => {
+                useStore.getState().update(s => { s.active = null })
+                this.setState({ failed: false, error: null })
+              }}
+            >
+              {t('Discard the running workout')}
+            </Button>
+          )}
+        </div>
       </div>
     )
   }
