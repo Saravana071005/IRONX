@@ -52,17 +52,16 @@ provider dies, the engine carries on offline without skipping a beat.
 
 | Provider | Runtime | How you sign in | Guide |
 | --- | --- | --- | --- |
-| **Claude Code** | Claude Agent SDK | `claude setup-token` on a trusted machine, pasted into the admin card | [Claude setup guide](../Claude-setup-instructions.md) |
 | **OpenAI Codex** | Codex CLI (pinned, bundled) | ChatGPT device-code sign-in from the admin card | [ChatGPT / Codex setup guide](../ChatGPT-setup-instructions.md) |
 | **Fixture** | in-repo fake | nothing — no AI account at all | walks the whole loop for demos and CI |
 
-Both runtimes are built into the `api` image, so a self-hoster installs nothing. Neither path
-needs an API key. IRONX never handles a browser OAuth callback and never asks your users for
+The Codex runtime is built into the `api` image, so a self-hoster installs nothing. It
+needs no API key. IRONX never handles a browser OAuth callback and never asks your users for
 credentials.
 
 > **Note.** The design deck describes a provider-agnostic surface including Gemini and an
-> owner-supplied custom command. Those adapters were built and then retired before release; a
-> stored configuration pointing at either resets to an unconfigured Claude. Adding a provider is
+> owner-supplied custom command. Those adapters, and the Claude Code adapter, were retired; a
+> stored configuration pointing at any of them resets to an unconfigured Codex. Adding a provider is
 > still one adapter file plus one row in `api/coach/config.js` — nothing else branches on
 > provider identity.
 
@@ -79,7 +78,7 @@ credentials.
 3. The card shows runtime version, sign-in state, jobs run today and the last failure. It never
    shows anyone's intake answers, payloads or proposals.
 
-Full walkthrough: [Claude](../Claude-setup-instructions.md) · [ChatGPT / Codex](../ChatGPT-setup-instructions.md) ·
+Full walkthrough: [ChatGPT / Codex](../ChatGPT-setup-instructions.md) ·
 [self-hosting §8](SELF_HOSTING.md#8-the-ai-coach-optional).
 
 `COACH_DISABLED=1` is the kill switch: the Coach reports as disabled everywhere regardless of
@@ -144,7 +143,7 @@ profile's everything.** Only the math and the effort leave the box.
   prompt, is the security boundary.
 - **Contained.** Jobs run as an unprivileged user that cannot read `./data`, with an environment
   built from nothing rather than filtered. Codex's ChatGPT credential stays in its own private
-  cache (mounted separately from app data), never in `coach.json`; Claude's setup token is
+  cache (mounted separately from app data), never in `coach.json`; any stored API key is
   encrypted at rest with a key derived from the instance secret.
 
 ## Deliberately out of scope

@@ -14,14 +14,14 @@ not otherwise limit the license.
 
 ## Bundled AI provider CLI
 
-The api image installs the [**Claude Code CLI**](https://github.com/anthropics/claude-code)
-(`@anthropic-ai/claude-code`, pinned in `api/Dockerfile`) so the optional AI Coach works
+The api image installs the [**OpenAI Codex CLI**](https://github.com/openai/codex)
+(`@openai/codex`, pinned in `package.json`) so the optional AI Coach works
 without the instance owner installing anything. IRONX invokes it as a separate process at
 runtime and does not link against it or include its source; this is mere aggregation, and
 IRONX's own AGPL v3.0 licensing is unchanged.
 
 The CLI is distributed under its own terms, and using it requires an account with the
-provider. Both are matters between the instance owner and Anthropic — IRONX ships no
+provider. Both are matters between the instance owner and OpenAI — IRONX ships no
 credentials and asks its users for none. Instances that would rather not carry it can leave
 the Coach disabled (the default) or set `COACH_DISABLED=1`.
 

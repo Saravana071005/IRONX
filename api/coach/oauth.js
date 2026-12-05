@@ -2,11 +2,7 @@
  * stable). Browser OAuth is intentionally not implemented here: a self-hosted app must not
  * imitate another provider's login flow or handle its authorization codes.
  *
- * Instead, the instance owner creates a Claude Code setup token on a trusted machine with
- * `claude setup-token`, then pastes that value into the admin dashboard. It is encrypted at
- * rest and injected only into the unprivileged Agent SDK subprocess for the life of a job.
- *
- * Codex is different: its supported device-code login owns the ChatGPT credential inside
+ * Codex's supported device-code login owns the ChatGPT credential inside
  * Codex's private auth cache. We never read, copy into coach.json, or return that credential. */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -135,27 +131,11 @@ export function startCodexDeviceLogin({ replace = false } = {}) {
 /** Status for an active device-code flow, or the normal Codex credential status once it ends. */
 export const codexDeviceLoginStatus = () => deviceLoginView();
 
-/** Store the owner-created Claude Code setup token without ever returning it to a client. */
-export function setSetupToken(rawToken) {
-  const token = String(rawToken || '').trim();
-  if (!token) throw new Error('paste the token printed by claude setup-token');
-  if (!providerMeta().setupToken) throw new Error('this provider does not support a Claude Code setup token');
-  save({
-    auth: {
-      type: 'cli-token',
-      connectedAt: new Date().toISOString(),
-      account: null,
-      data: encrypt({ token })
-    }
-  });
-}
-
-/** Kept for non-Claude providers and existing installations that already use a key. */
+/** Kept for providers and existing installations that use an API key. */
 export function setApiKey(k) {
   const keyStr = String(k || '').trim();
   if (!keyStr) throw new Error('paste an API key');
   if (providerMeta().deviceLogin) throw new Error('sign in with ChatGPT from the Codex device-login flow');
-  if (providerMeta().setupToken) throw new Error('use a Claude Code setup token for this provider');
   if (!providerMeta().apiKeyEnv) throw new Error('this provider takes no API key');
   save({ auth: { type: 'apikey', connectedAt: new Date().toISOString(), account: null, data: encrypt({ token: keyStr }) } });
 }
@@ -185,9 +165,6 @@ export function authStatus() {
   if (!cfg.auth) return { state: 'disconnected' };
   const auth = decrypt(cfg.auth.data);
   if (!auth) return { state: 'unreadable' };   // ./data restored without its secret file
-  if (cfg.provider === 'claude' && cfg.auth.type !== 'cli-token') {
-    return { state: 'replace-required', type: cfg.auth.type, connectedAt: cfg.auth.connectedAt };
-  }
   if (cfg.auth.expired) return { state: 'expired', account: cfg.auth.account, connectedAt: cfg.auth.connectedAt };
   return {
     state: 'connected', type: cfg.auth.type, account: cfg.auth.account,

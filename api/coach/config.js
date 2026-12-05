@@ -28,7 +28,6 @@ export const COACH_DISABLED = /^(1|true|yes|on)$/i.test(process.env.COACH_DISABL
 // describe how an encrypted instance credential reaches that isolated runtime. Adding one is
 // an adapter file plus a row here — nothing else in the codebase branches on provider identity.
 export const PROVIDERS = {
-  claude: { label: 'Claude Code', runtime: 'Claude Agent SDK', setupToken: true, apiKeyEnv: 'ANTHROPIC_API_KEY', oauthEnv: 'CLAUDE_CODE_OAUTH_TOKEN' },
   codex: { label: 'OpenAI Codex CLI', runtime: 'OpenAI Codex CLI', deviceLogin: true, apiKeyEnv: null, oauthEnv: null },
   // Test-only: drives the in-repo fixture CLI. Selectable so an instance can be exercised
   // end-to-end (and demoed) without any AI account at all.
@@ -37,7 +36,7 @@ export const PROVIDERS = {
 
 const DEFAULTS = {
   enabled: false,
-  provider: 'claude',
+  provider: 'codex',
   model: null,
   auth: null,                                    // { type:'cli-token'|'oauth'|'apikey', data:<encrypted> }
   caps: { perProfileDaily: 10, instanceDaily: 0 },   // 0 = unlimited
@@ -138,7 +137,7 @@ export function hasCodexAuth() {
 
 /* ---------- derived state ---------- */
 
-export const providerMeta = cfg => PROVIDERS[(cfg || load()).provider] || PROVIDERS.claude;
+export const providerMeta = cfg => PROVIDERS[(cfg || load()).provider] || PROVIDERS.codex;
 
 /** Is the feature switched on at all (before asking whether it can actually reach a model)? */
 export function isEnabled() {
@@ -153,9 +152,6 @@ export function isConnected() {
   if (cfg.provider === 'fixture') return true;
   // Codex's ChatGPT credential remains in Codex's own auth.json cache, not coach.json.
   if (cfg.provider === 'codex') return hasCodexAuth();
-  // Claude is intentionally setup-token only. Do not silently retain the old browser OAuth or
-  // API-key paths after the instance has been upgraded to the Agent SDK flow.
-  if (cfg.provider === 'claude' && cfg.auth?.type !== 'cli-token') return false;
   return !!(cfg.auth && decrypt(cfg.auth.data));
 }
 /** What /api/config tells every client. Absent ⇒ no Coach UI exists anywhere (FR-55/56). */
@@ -174,19 +170,13 @@ export function jobEnv(jobDir) {
   const cfg = load();
   const meta = providerMeta(cfg);
   const env = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: jobDir, TMPDIR: jobDir };
-  if (cfg.provider === 'claude') {
-    // The Agent SDK may otherwise read global Claude Code configuration. Keep every possible
-    // file it touches inside the short-lived, unprivileged job directory instead.
-    env.CLAUDE_CONFIG_DIR = jobDir;
-    env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
-  }
   if (cfg.provider === 'codex') {
     // This is the only persistent state a Codex job receives. The directory is a dedicated
     // bind mount owned by `coach`; /data and every IRONX secret remain inaccessible.
     env.CODEX_HOME = ensureCodexHome();
   }
   const auth = cfg.auth ? decrypt(cfg.auth.data) : null;
-  if (auth && auth.token && (cfg.provider !== 'claude' || cfg.auth.type === 'cli-token')) {
+  if (auth && auth.token) {
     const name = (cfg.auth.type === 'cli-token' || cfg.auth.type === 'oauth')
       ? meta.oauthEnv
       : cfg.auth.type === 'apikey' ? meta.apiKeyEnv : null;

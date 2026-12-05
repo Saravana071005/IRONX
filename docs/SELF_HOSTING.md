@@ -164,9 +164,8 @@ actually log. It is **off on a fresh instance**, and turning it on is entirely a
 ### What you are signing up for
 
 The account is yours: every plan or review is one session on the provider account you connect,
-so budget for it and use the caps below. The built-in choices are Claude's official Agent SDK
-and a pinned OpenAI Codex CLI. Neither requires an API key: Claude uses an owner-created setup
-token, while Codex uses ChatGPT's device-code sign-in and stores its refreshable CLI cache only
+so budget for it and use the caps below. The built-in choice is a pinned OpenAI Codex CLI.
+It requires no API key: Codex uses ChatGPT's device-code sign-in and stores its refreshable CLI cache only
 in the private `./data/codex` volume. Use the Codex option only on a trusted, owner-controlled
 server; that cache is equivalent to a password and must not be exposed to users or public code.
 
@@ -174,9 +173,6 @@ server; that cache is equivalent to a password and must not be exposed to users 
 
 1. Open **Settings → Admin dashboard → AI Coach** and flip the switch.
 2. Pick one built-in provider:
-   - **Claude Code**: on a trusted computer where you use Claude Code, run `claude setup-token`.
-     Complete its normal browser sign-in, copy the printed token, then choose **Add CLI token**
-     in IRONX. The token is encrypted at rest and passed only to the isolated Agent SDK job.
    - **OpenAI Codex CLI**: choose **Sign in with ChatGPT**, then use the link and one-time code
      on a trusted browser or iPad. This is Codex's device-code login; IRONX never receives a
      ChatGPT password, API key, browser callback, or access token. Its private CLI cache lives
@@ -220,7 +216,7 @@ connecting anything that costs money.
 
 | Symptom | Fix |
 |---|---|
-| "The Coach couldn't sign in to its provider" | For Claude, replace the setup token. For Codex, disconnect and complete **Sign in with ChatGPT** again. |
+| "The Coach couldn't sign in to its provider" | For Codex, disconnect and complete **Sign in with ChatGPT** again. |
 | "The Coach isn't installed properly" | A bundled provider runtime is missing — rebuild the API image with `docker compose up -d --build`. |
 | "The Coach is resting" | A daily cap was hit. Raise it, or wait. |
 | "answered with something the app couldn't use" | The model produced output that failed validation twice. Usually transient; try again. |

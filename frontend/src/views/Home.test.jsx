@@ -235,7 +235,7 @@ describe('Home View Rendering & Defensive Edge Cases', () => {
     expect(html).toContain('Start Workout')
   })
 
-  it('replaces dotted circles with the 3D muscle dashboard and Muscle Training Balance without false growth claims', () => {
+  it('shows Muscle Training Balance with no 3D anatomy viewer and no false growth claims', () => {
     const html = renderToString(
       <MemoryRouter>
         <Home />
@@ -246,10 +246,10 @@ describe('Home View Rendering & Defensive Edge Cases', () => {
     expect(html).not.toContain('stroke-dasharray="6 6"')
     expect(html).not.toContain('strokeDasharray="6 6"')
 
-    // 3D Muscle Dashboard & 6 Muscle Training Balance groups present
-    expect(html).toContain('ironx-3d-muscle-dashboard')
-    expect(html).toContain('Front View')
-    expect(html).toContain('Back View')
+    // 3D anatomy viewer removed; 6 Muscle Training Balance groups still present
+    expect(html).not.toContain('ironx-3d-muscle-dashboard')
+    expect(html).not.toContain('Front View')
+    expect(html).not.toContain('Back View')
     expect(html).toContain('Muscle Training Balance')
     expect(html).toContain('Chest')
     expect(html).toContain('Back')
@@ -258,8 +258,6 @@ describe('Home View Rendering & Defensive Edge Cases', () => {
     expect(html).toContain('Core')
     expect(html).toContain('Legs')
 
-    // Honest workout-activity framing — explicitly states it is not a body scan
-    expect(html).toContain('not a physical body scan')
     expect(html.toLowerCase()).not.toContain('muscles grew')
     expect(html.toLowerCase()).not.toContain('fat reduced immediately')
   })

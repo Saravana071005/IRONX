@@ -107,7 +107,7 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
         disabledByEnv: cfgStore.COACH_DISABLED,
         enabled: !!cfg.enabled,
         provider: cfg.provider,
-        providers: Object.entries(cfgStore.PROVIDERS).map(([id, p]) => ({ id, label: p.label, runtime: p.runtime, setupToken: !!p.setupToken, deviceLogin: !!p.deviceLogin, apiKey: !!p.apiKeyEnv })),
+        providers: Object.entries(cfgStore.PROVIDERS).map(([id, p]) => ({ id, label: p.label, runtime: p.runtime, deviceLogin: !!p.deviceLogin, apiKey: !!p.apiKeyEnv })),
         model: cfg.model,
         caps: cfg.caps,
         runtime: { ok: !!check.ok, version: check.version || null, error: check.error || null },
@@ -146,16 +146,6 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
       if (!requireAdmin(req, res)) return;
       const r = await jobs.testRun();
       json(res, 200, r);
-    },
-
-    'POST /api/admin/coach/auth/setup-token': async (req, res) => {
-      if (!requireAdmin(req, res)) return;
-      const body = await readBody(req);
-      try {
-        oauth.setSetupToken(body.token);
-        const test = await jobs.testRun();
-        json(res, 200, { ok: true, test });
-      } catch (e) { json(res, 400, { error: e.message }); }
     },
 
     // Codex itself performs the ChatGPT device-code authorization. This server only starts the

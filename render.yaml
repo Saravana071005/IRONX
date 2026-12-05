@@ -27,10 +27,6 @@ services:
         sync: false
       - key: DATA_DIR
         value: /tmp/opengym-data
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: ANTHROPIC_MODEL
-        sync: false
 
   # IRONX Frontend Application (Static Site on Free Tier)
   - type: web

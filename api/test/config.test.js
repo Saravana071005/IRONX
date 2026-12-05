@@ -17,14 +17,14 @@ test('an unconfigured instance offers nothing at all', () => {
 });
 
 test('a provider that is enabled but not signed in is still not offered', () => {
-  cfg.save({ enabled: true, provider: 'claude' });
+  cfg.save({ enabled: true, provider: 'codex' });
   assert.equal(cfg.isEnabled(), true);
   assert.equal(cfg.isConnected(), false);
   assert.equal(cfg.publicConfig(), null, 'half-configured is off, not broken');
 });
 
 test('credentials survive a round-trip and are unreadable in the file', () => {
-  cfg.save({ enabled: true, provider: 'claude', auth: { type: 'cli-token', data: cfg.encrypt({ token: 'cli-setup-secret' }) } });
+  cfg.save({ enabled: true, provider: 'fixture', auth: { type: 'apikey', data: cfg.encrypt({ token: 'cli-setup-secret' }) } });
   assert.equal(cfg.isConnected(), true);
   const onDisk = fs.readFileSync(`${DIR}/coach.json`, 'utf8');
   assert.ok(!onDisk.includes('cli-setup-secret'), 'the token is not sitting in the file in the clear');
@@ -40,24 +40,18 @@ test('a credential encrypted under a different secret fails closed', () => {
   cfg.reset();
 });
 
-test('a Claude Code setup token is encrypted and reaches only the Agent SDK environment', () => {
-  cfg.save({ enabled: true, provider: 'claude', auth: null });
-  auth.setSetupToken('cli-setup-tok');
-  assert.equal(cfg.load().auth.type, 'cli-token');
-  assert.equal(auth.authStatus().type, 'cli-token');
+test('a job environment inherits nothing from this process', () => {
+  cfg.save({ enabled: true, provider: 'fixture', auth: null });
   process.env.RP_ID = 'gym.example.com';
   process.env.ADMIN_UIDS = 'someadmin';
   const env = cfg.jobEnv('/tmp/jobdir');
-  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, 'cli-setup-tok');
-  assert.equal(env.HOME, '/tmp/jobdir', 'the Agent SDK writes any transient state into the job dir');
-  assert.equal(env.CLAUDE_CONFIG_DIR, '/tmp/jobdir');
-  assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  assert.equal(env.HOME, '/tmp/jobdir', 'the provider writes any transient state into the job dir');
   assert.equal(env.RP_ID, undefined, 'nothing is inherited from this process');
   assert.equal(env.ADMIN_UIDS, undefined);
-  assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'HOME', 'PATH', 'TMPDIR']);
+  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'PATH', 'TMPDIR']);
 });
 
-test('retired Gemini and Custom command configurations reset to unconfigured Claude', () => {
+test('retired Gemini and Custom command configurations reset to unconfigured Codex', () => {
   cfg.save({
     enabled: true,
     provider: 'gemini',
@@ -66,8 +60,8 @@ test('retired Gemini and Custom command configurations reset to unconfigured Cla
   });
   cfg.reset();
   const current = cfg.load();
-  assert.deepEqual(Object.keys(cfg.PROVIDERS).sort(), ['claude', 'codex', 'fixture']);
-  assert.equal(current.provider, 'claude');
+  assert.deepEqual(Object.keys(cfg.PROVIDERS).sort(), ['codex', 'fixture']);
+  assert.equal(current.provider, 'codex');
   assert.equal(current.auth, null);
   assert.equal(Object.hasOwn(current, 'customCommand'), false);
   assert.equal(cfg.isConnected(), false);
@@ -94,14 +88,16 @@ test('Codex uses its own ChatGPT CLI cache and never receives an API key', () =>
   assert.equal(cfg.isConnected(), false, 'a removed Codex cache fails closed');
 });
 
-test('legacy Claude credentials are disabled until replaced with a setup token', () => {
-  cfg.save({ enabled: true, provider: 'claude', auth: { type: 'apikey', data: cfg.encrypt({ token: 'sk-ant-key' }) } });
+test('a stored configuration for the removed Claude provider resets and drops its credential', () => {
+  cfg.save({ enabled: true, provider: 'claude', auth: { type: 'cli-token', data: cfg.encrypt({ token: 'old-claude-token' }) } });
+  cfg.reset();
+  const current = cfg.load();
+  assert.equal(current.provider, 'codex');
+  assert.equal(current.auth, null);
   assert.equal(cfg.isConnected(), false);
-  assert.equal(auth.authStatus().state, 'replace-required');
   const env = cfg.jobEnv('/tmp/jobdir');
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
-  assert.throws(() => auth.setApiKey('sk-ant-key'), /setup token/);
 });
 
 test('the instance job log records outcomes, never contents', () => {
