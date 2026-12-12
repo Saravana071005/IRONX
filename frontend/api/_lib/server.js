@@ -1463,6 +1463,9 @@ const routes = {
                     workoutName: w.name || 'Strength Workout',
                     exerciseId: e.id,
                     exerciseName: e.name || e.n || e.id,
+                    plannedExerciseId: e.plannedExerciseId || e.id,
+                    plannedExerciseName: e.plannedExerciseName || e.name || e.n || e.id,
+                    wasReplaced: !!(e.plannedExerciseId && e.plannedExerciseId !== e.id),
                     muscleGroups: {
                       primary: primaryMuscles,
                       secondary: secondaryMuscles
@@ -2088,6 +2091,9 @@ const routes = {
             workoutName: w.name || 'Strength Workout',
             exerciseId: e.id,
             exerciseName: e.name || e.n || e.id,
+            plannedExerciseId: e.plannedExerciseId || e.id,
+            plannedExerciseName: e.plannedExerciseName || e.name || e.n || e.id,
+            wasReplaced: !!(e.plannedExerciseId && e.plannedExerciseId !== e.id),
             muscleGroups: {
               primary: e.primaryMuscles || (e.targetMuscles ? [e.targetMuscles] : (e.muscleGroup ? [e.muscleGroup] : [])),
               secondary: e.secondaryMuscles || []

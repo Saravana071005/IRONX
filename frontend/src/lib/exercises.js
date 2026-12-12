@@ -1,11 +1,24 @@
 import { CORE_EXDB } from './exercises-core.js'
+import { SUPPLEMENTARY_EXERCISES } from './supplementaryExercises.js'
 import { t } from './i18n.js'
+
+const normalizeExKey = name => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ')
+const existingCoreNames = new Set(CORE_EXDB.map(e => normalizeExKey(e.n)))
 
 export const EXDB = [...CORE_EXDB]
 export const EXIDX = {}
 EXDB.forEach(e => {
   if (!e.st) e.st = []
   EXIDX[e.id] = e
+})
+SUPPLEMENTARY_EXERCISES.forEach(s => {
+  const key = normalizeExKey(s.n)
+  if (!EXIDX[s.id] && !existingCoreNames.has(key)) {
+    const entry = { st: [], sm: [], ...s }
+    EXIDX[entry.id] = entry
+    EXDB.push(entry)
+    existingCoreNames.add(key)
+  }
 })
 export const BODYPARTS = [...new Set(EXDB.map(e => e.bp))].sort()
 

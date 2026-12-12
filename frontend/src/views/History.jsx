@@ -116,7 +116,9 @@ export default function History() {
         const matchDate = (w.d || '').includes(q)
         const matchEx = (w.entries || []).filter(Boolean).some(e => {
           const ex = exOr(e.id)
-          return (ex?.n || e.n || '').toLowerCase().includes(q)
+          const perfName = ((ex && !ex.missing) ? ex.n : (e.name || e.n || e.id)).toLowerCase()
+          const planName = String(e.plannedExerciseName || '').toLowerCase()
+          return perfName.includes(q) || planName.includes(q)
         })
         return matchName || matchDate || matchEx
       } else {
@@ -496,6 +498,8 @@ export default function History() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
                   {entries.slice(0, 5).map((e, idx) => {
                     const ex = exOr(e.id)
+                    const exDisplayName = (ex && !ex.missing) ? ex.n : (e.name || e.n || e.id)
+                    const wasReplaced = !!(e.plannedExerciseId && e.plannedExerciseId !== e.id)
                     const doneSets = (e.sets || []).filter(s => s.done)
                     const setsStr = doneSets
                       .map(s => (s.w > 0 ? `${s.w}kg × ${s.r}` : `${s.r} reps`))
@@ -510,11 +514,17 @@ export default function History() {
                           justifyContent: 'space-between',
                           fontSize: 13,
                           padding: '4px 0',
-                          borderBottom: idx < Math.min(entries.length, 5) - 1 ? '1px dashed var(--surface-2)' : 'none'
+                          borderBottom: idx < Math.min(entries.length, 5) - 1 ? '1px dashed var(--surface-2)' : 'none',
+                          gap: 8
                         }}
                       >
-                        <span style={{ fontWeight: 600, color: 'var(--label)', maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {ex.n || e.n || e.id}
+                        <span style={{ fontWeight: 600, color: 'var(--label)', maxWidth: '52%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textTransform: 'capitalize' }}>
+                          {exDisplayName}
+                          {wasReplaced && (
+                            <span className="muted" style={{ fontWeight: 400, fontSize: 11, marginLeft: 6 }}>
+                              ({t('Planned')}: {e.plannedExerciseName || e.plannedExerciseId})
+                            </span>
+                          )}
                         </span>
                         <span style={{ fontSize: 12, color: 'var(--label-2)', textAlign: 'right' }}>
                           {setsStr || `${doneSets.length} sets completed`}

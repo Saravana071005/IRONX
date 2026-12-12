@@ -10,7 +10,14 @@ import { beep, vibrate, unlockAudio, playHaptic } from '../lib/sound.js'
 import { t } from '../lib/i18n.js'
 import { api, API_BASE } from '../lib/api.js'
 import Media from '../components/Media.jsx'
+import ReplaceExerciseModal from '../components/ReplaceExerciseModal.jsx'
 import { preloadUpcomingExercises } from '../lib/mediaCache.js'
+import {
+  getStructuredExerciseMeta,
+  applySessionExerciseReplacement,
+  restoreOriginalExerciseInSession,
+  ensureFullCatalogLoaded
+} from '../lib/exerciseReplacement.js'
 import { startFlow, exercisePicker, exConfigSheet, exerciseDetailSheet, topWeightSheet, finishWorkout, workoutCompleteSheet, confirmSheet, cardioSheet, FinishSummary } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button, Check, NumberField } from '../components/ui.jsx'
@@ -23,6 +30,11 @@ import {
   saveSessionChangesToTemplate,
   getTodayDisplayDate
 } from '../lib/customPlanner.js'
+
+const useSafeS = () => {
+  const hookS = useStore(s => s.S)
+  return (typeof window === 'undefined' && useStore.getState().S) ? useStore.getState().S : hookS
+}
 
 /* ---------- start chooser (no active workout) ---------- */
 function StartChooser() {
@@ -700,7 +712,7 @@ function Elapsed({ start }) {
 
 /* ---------- Previous workout performance tracking card ---------- */
 function PreviousPerformanceCard({ exId, unit, activeWorkoutId }) {
-  const S = useStore(s => s.S)
+  const S = useSafeS()
   const perf = useMemo(() => {
     return getPreviousExercisePerformance(S, exId, activeWorkoutId)
   }, [S.workouts, exId, activeWorkoutId])
@@ -868,11 +880,14 @@ function PreviousPerformanceCard({ exId, unit, activeWorkoutId }) {
 }
 
 /* ---------- one exercise block (reps: weight×reps · time: a held duration · cardio: duration+speed) ---------- */
-function ExerciseBlock({ entryIdx, compact, onToggle, onToggleWarmup, onField, onAddSet, onAddWarmupSet, onRemoveSet, onStartTimed, onOpenMenu }) {
-  const S = useStore(s => s.S)
+function ExerciseBlock({ entryIdx, compact, onToggle, onToggleWarmup, onField, onAddSet, onAddWarmupSet, onRemoveSet, onStartTimed, onOpenMenu, onReplace, onRestoreOriginal }) {
+  const S = useSafeS()
   const working = useUI(s => s.work)
   const entry = S.active.entries[entryIdx]
-  const ex = exOr(entry.id)
+  const rawEx = exOr(entry.id)
+  const meta = useMemo(() => getStructuredExerciseMeta(rawEx.missing ? entry : rawEx, S.customEx), [rawEx, entry, S.customEx])
+  const ex = rawEx.missing ? { ...meta.sourceEx, id: entry.id, n: meta.name, bp: meta.muscleGroup, tg: meta.primaryMuscle, eq: meta.equipment } : rawEx
+  const isReplaced = !!(entry.plannedExerciseId && entry.plannedExerciseId !== entry.id)
   const mode = modeOf({ ...(entry.target || {}), id: entry.id })
   const cardio = mode === 'cardio'
   const timed = mode === 'time'
@@ -912,16 +927,46 @@ function ExerciseBlock({ entryIdx, compact, onToggle, onToggleWarmup, onField, o
 
   return <>
     <Media ex={ex} key={entry.id} compact={compact} minimizable />
-    <div className="row between" style={{ marginBottom: 6 }}>
+    <div className="row between" style={{ marginBottom: 6, gap: 8 }}>
       <div style={{ fontSize: compact ? 17 : 20, fontWeight: 600, letterSpacing: '-.02em', textTransform: 'capitalize', lineHeight: 1.2 }}>{ex.n}</div>
-      <div className="row" style={{ gap: 6 }}>
+      <div className="row" style={{ gap: 6, flex: 'none' }}>
+        {onReplace && (
+          <Button size="xs" variant="tinted" icon="shuffle" onClick={onReplace}>
+            {t('Replace Exercise')}
+          </Button>
+        )}
         {onOpenMenu && <button className="iconbtn" aria-label={t('Exercise options')} title={t('Options')} onClick={onOpenMenu}><Icon name="gear" /></button>}
         <button className="iconbtn" aria-label={t('Details')} title={t('Details')} onClick={() => exerciseDetailSheet(ex)}><Icon name="info" /></button>
       </div>
     </div>
+    {isReplaced && (
+      <div
+        className="row between"
+        style={{
+          gap: 8,
+          marginBottom: 8,
+          padding: '6px 10px',
+          borderRadius: 10,
+          background: 'var(--surface-2)',
+          border: '1px solid var(--sep)',
+          alignItems: 'center',
+          flexWrap: 'wrap'
+        }}
+      >
+        <div style={{ fontSize: 12, color: 'var(--label-2)' }}>
+          <strong style={{ color: 'var(--acc)' }}>{t('Session replacement')}</strong> · {t('Planned')}: <span className="capitalize">{entry.plannedExerciseName || entry.plannedExerciseId}</span>
+        </div>
+        {onRestoreOriginal && (
+          <Button size="xs" variant="ghost" icon="reset" onClick={onRestoreOriginal}>
+            {t('Restore Original')}
+          </Button>
+        )}
+      </div>
+    )}
     <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
       {cardio && <span className="tag acc"><Icon name="figureRun" />{t('Cardio')}</span>}
       {(ex.tg || ex.bp) && <span className="tag">{t(ex.tg || ex.bp)}</span>}
+      {meta?.muscleRegion && meta.muscleRegion !== 'Cardio' && <span className="tag">{meta.muscleRegion}</span>}
       {ex.eq && <span className="tag">{t(ex.eq)}</span>}
       {best > 0 && <span className="tag nocap">{t('Best:')} {fmtNum(best)} {S.unit}</span>}
     </div>
@@ -960,14 +1005,19 @@ function ExerciseBlock({ entryIdx, compact, onToggle, onToggleWarmup, onField, o
 /* ---------- active workout ---------- */
 function ActiveWorkout() {
   const nav = useNavigate()
-  const S = useStore(s => s.S)
+  const S = useSafeS()
   const update = useStore(s => s.update)
   const saveStatus = useStore(s => s.workoutSaveStatus || 'saved')
   const syncActiveWorkout = useStore(s => s.syncActiveWorkout)
   const fieldDebounceRef = useRef(null)
   const { startRest, stopRest } = useUI()
+  const [replaceIdx, setReplaceIdx] = useState(null)
   const rawActive = S.active
   const A = rawActive ? { ...rawActive, entries: Array.isArray(rawActive.entries) ? rawActive.entries : [] } : { id: '', cur: 0, entries: [] }
+
+  useEffect(() => {
+    ensureFullCatalogLoaded().catch(() => {})
+  }, [])
   const units = supersetUnits(A.entries)
   const cur = Math.min(A.cur || 0, Math.max(0, A.entries.length - 1))
   const unit = A.entries.length ? unitOf(units, cur) : []
@@ -1059,19 +1109,6 @@ function ActiveWorkout() {
 
   const removeSet = idx => mutEntry(idx, e => { if (e.sets.length > 1) e.sets.pop() })
 
-  const replaceExercise = (idx, newEx) => {
-    exConfigSheet(newEx, null, cfg => update(s => {
-      const full = { ...cfg, id: newEx.id }
-      const plan = nextPrescription(s, full, s.routines.find(r => r.id === s.active.routineId))
-      s.active.entries[idx] = {
-        id: newEx.id,
-        target: { ...cfg },
-        plan,
-        sets: applyPrescription(buildSets(s, full), plan)
-      }
-    }), null, S.routines.find(r => r.id === A.routineId))
-  }
-
   const removeExercise = idx => {
     if (A.entries.length <= 1) {
       useUI.getState().toast(t('At least one exercise is required in a session'))
@@ -1100,18 +1137,63 @@ function ActiveWorkout() {
     })
   }
 
+  const handleSmartReplace = (idx, replacementItem) => {
+    const curState = useStore.getState().S
+    const res = applySessionExerciseReplacement(curState.active, idx, replacementItem, curState, {
+      reason: replacementItem?.reason
+    })
+    if (!res) return
+    update(s => {
+      s.active = res.nextActive
+    })
+    syncActiveWorkout(res.nextActive)
+    setReplaceIdx(null)
+    const repName = replacementItem?.meta?.name || replacementItem?.n || replacementItem?.name || t('Exercise')
+    if (res.mode === 'split_after_completed_sets') {
+      useUI.getState().toast(t('Kept completed sets on original exercise and switched remaining sets to {0}', repName))
+    } else {
+      useUI.getState().toast(t('Replaced with {0} for this session only', repName))
+    }
+  }
+
+  const handleRestoreOriginal = idx => {
+    const curState = useStore.getState().S
+    const res = restoreOriginalExerciseInSession(curState.active, idx, curState)
+    if (!res) return
+    update(s => {
+      s.active = res.nextActive
+    })
+    syncActiveWorkout(res.nextActive)
+    useUI.getState().toast(t('Restored original planned exercise'))
+  }
+
+  const handleUnavailableEquipmentChange = nextList => {
+    update(s => {
+      if (s.active) s.active.unavailableEquipment = nextList
+    }, false)
+    syncActiveWorkout()
+  }
+
   const openExerciseMenu = idx => {
     const currentEx = exOr(A.entries[idx].id)
+    const curName = currentEx.missing ? (A.entries[idx].name || currentEx.n) : currentEx.n
+    const hasReplaced = !!(A.entries[idx].plannedExerciseId && A.entries[idx].plannedExerciseId !== A.entries[idx].id)
     useUI.getState().openSheet(close => (
       <div>
-        <h3 className="capitalize" style={{ marginBottom: 4 }}>{currentEx.n}</h3>
+        <h3 className="capitalize" style={{ marginBottom: 4 }}>{curName}</h3>
         <div className="muted small" style={{ marginBottom: 16 }}>{t('Manage exercise in this workout')}</div>
         <div className="list">
-          <div className="item" onClick={() => { close(); exercisePicker(newEx => replaceExercise(idx, newEx)) }}>
+          <div className="item" onClick={() => { close(); setReplaceIdx(idx) }}>
             <span className="lrow-i"><Icon name="shuffle" /></span>
-            <div className="grow"><div className="tt">{t('Replace exercise')}</div><div className="ss">{t('Swap with another from the library')}</div></div>
+            <div className="grow"><div className="tt">{t('Replace exercise')}</div><div className="ss">{t('Find same-muscle & equipment alternatives')}</div></div>
             <Icon name="chevronRight" className="chev" />
           </div>
+          {hasReplaced && (
+            <div className="item" onClick={() => { close(); handleRestoreOriginal(idx) }}>
+              <span className="lrow-i"><Icon name="reset" /></span>
+              <div className="grow"><div className="tt">{t('Restore Original')}</div><div className="ss">{t('Switch back to {0}', A.entries[idx].plannedExerciseName)}</div></div>
+            </div>
+          )}
           {idx > 0 && <div className="item" onClick={() => { close(); moveExercise(idx, -1) }}>
             <span className="lrow-i"><Icon name="arrowUp" /></span>
             <div className="grow"><div className="tt">{t('Move earlier')}</div><div className="ss">{t('Perform earlier in session')}</div></div>
@@ -1322,11 +1404,11 @@ function ActiveWorkout() {
           {unit.map((idx, k) => <div key={idx} className="ss-ex">
             {k > 0 && <div className="ss-amp">+</div>}
             <ExerciseBlock entryIdx={idx} compact
-              onToggle={i => toggle(idx, i)} onToggleWarmup={i => toggleWarmup(idx, i)} onField={(i, f, v) => setField(idx, i, f, v)} onAddSet={() => addSet(idx)} onAddWarmupSet={() => addWarmupSet(idx)} onRemoveSet={() => removeSet(idx)} onStartTimed={i => startTimed(idx, i)} onOpenMenu={() => openExerciseMenu(idx)} />
+              onToggle={i => toggle(idx, i)} onToggleWarmup={i => toggleWarmup(idx, i)} onField={(i, f, v) => setField(idx, i, f, v)} onAddSet={() => addSet(idx)} onAddWarmupSet={() => addWarmupSet(idx)} onRemoveSet={() => removeSet(idx)} onStartTimed={i => startTimed(idx, i)} onOpenMenu={() => openExerciseMenu(idx)} onReplace={() => setReplaceIdx(idx)} onRestoreOriginal={() => handleRestoreOriginal(idx)} />
           </div>)}
         </div>
       ) : (
-        <ExerciseBlock entryIdx={cur} onToggle={i => toggle(cur, i)} onToggleWarmup={i => toggleWarmup(cur, i)} onField={(i, f, v) => setField(cur, i, f, v)} onAddSet={() => addSet(cur)} onAddWarmupSet={() => addWarmupSet(cur)} onRemoveSet={() => removeSet(cur)} onStartTimed={i => startTimed(cur, i)} onOpenMenu={() => openExerciseMenu(cur)} />
+        <ExerciseBlock entryIdx={cur} onToggle={i => toggle(cur, i)} onToggleWarmup={i => toggleWarmup(cur, i)} onField={(i, f, v) => setField(cur, i, f, v)} onAddSet={() => addSet(cur)} onAddWarmupSet={() => addWarmupSet(cur)} onRemoveSet={() => removeSet(cur)} onStartTimed={i => startTimed(cur, i)} onOpenMenu={() => openExerciseMenu(cur)} onReplace={() => setReplaceIdx(cur)} onRestoreOriginal={() => handleRestoreOriginal(cur)} />
       )}
     </> : <div className="empty"><div className="ico"><Icon name="shuffle" /></div>{t('Freestyle workout — add your first exercise.')}</div>}
 
@@ -1370,10 +1452,21 @@ function ActiveWorkout() {
       </>
     )}
     <div style={{ height: 40 }} />
+    <ReplaceExerciseModal
+      open={replaceIdx !== null && !!A.entries[replaceIdx]}
+      entry={replaceIdx !== null ? A.entries[replaceIdx] : null}
+      state={S}
+      initialUnavailableEquipment={A.unavailableEquipment || []}
+      onUnavailableChange={handleUnavailableEquipmentChange}
+      onSelectReplacement={item => handleSmartReplace(replaceIdx, item)}
+      onRestoreOriginal={() => handleRestoreOriginal(replaceIdx)}
+      onClose={() => setReplaceIdx(null)}
+    />
   </div>
 }
 
 export default function Workout() {
-  const active = useStore(s => s.S.active)
+  const S = useSafeS()
+  const active = S?.active
   return active ? <ActiveWorkout /> : <StartChooser />
 }

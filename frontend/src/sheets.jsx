@@ -912,7 +912,10 @@ function WorkoutDetail({ w, close }) {
       const ex = EXIDX[e.id]
       return <div key={i} className="row" style={{ marginBottom: 12, alignItems: 'flex-start' }}>
         {ex && <Thumb ex={ex} />}
-        <div className="grow"><div className="tt capitalize" style={{ fontWeight: 600 }}>{ex ? ex.n : (e.n || e.id)} {w.prs && w.prs.includes(e.id) && <span className="pr"><Icon name="trophy" />PR</span>}</div>
+        <div className="grow"><div className="tt capitalize" style={{ fontWeight: 600 }}>{(ex && !ex.missing) ? ex.n : (e.name || e.n || e.id)} {w.prs && w.prs.includes(e.id) && <span className="pr"><Icon name="trophy" />PR</span>}</div>
+          {e.plannedExerciseId && e.plannedExerciseId !== e.id && (
+            <div className="small muted capitalize" style={{ fontSize: 11 }}>{t('Planned')}: {e.plannedExerciseName || e.plannedExerciseId}</div>
+          )}
           <div className="ss">{e.sets.filter(s => s.done).map(s => setLabel(e.id, s, e.target)).join('  ·  ') || t('no sets')}</div></div>
       </div>
     })}
@@ -1232,7 +1235,14 @@ export function FinishSummary({ w, prs = [], e1prs = [], progressionData, close 
             const topW = Math.max(0, ...doneSets.map(s => Number(s.w) || 0))
             return (
               <div key={idx} className="row between" style={{ fontSize: 12, borderBottom: idx < w.entries.length - 1 ? '1px dashed var(--sep)' : 'none', paddingBottom: 4 }}>
-                <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{exName}</span>
+                <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>
+                  {exName}
+                  {e.plannedExerciseId && e.plannedExerciseId !== e.id && (
+                    <span className="muted" style={{ fontWeight: 400, fontSize: 11, marginLeft: 6 }}>
+                      ({t('Planned')}: {e.plannedExerciseName || e.plannedExerciseId})
+                    </span>
+                  )}
+                </span>
                 <span className="muted">
                   {doneSets.length} {t('sets')} {totalReps > 0 ? `· ${totalReps} ${t('reps')}` : ''} {topW > 0 ? `· ${topW} ${st.unit}` : ''}
                 </span>
@@ -1347,6 +1357,11 @@ function doFinishWorkout() {
           exerciseId: e.id,
           variationId: e.variationId || e.id,
           name: e.name || e.n || meta?.n || e.id,
+          plannedExerciseId: e.plannedExerciseId || e.id,
+          plannedExerciseName: e.plannedExerciseName || e.name || e.n || meta?.n || e.id,
+          wasReplaced: !!(e.plannedExerciseId && e.plannedExerciseId !== e.id),
+          replacedFrom: e.replacedFrom || null,
+          replacementHistory: Array.isArray(e.replacementHistory) ? e.replacementHistory : undefined,
           category: e.category || e.bodyPart || meta?.bp || 'other',
           bodyPart: e.bodyPart || e.category || meta?.bp || 'other',
           muscleGroup: meta?.tg || e.muscleGroup || '',
